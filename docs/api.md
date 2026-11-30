@@ -134,14 +134,30 @@ GET /meli/products/bulk?ids=MLA1,MLA2,...
 |---|---|---|
 | `ids` | query | Números de publicación separados por coma. Obligatorio. |
 
-Devuelve un array con el mismo formato que el detalle individual. Los repetidos se consultan una vez y las publicaciones que Mercado Libre no devuelve se omiten. Internamente consulta de a 20 publicaciones y trae las descripciones de a 5 en paralelo.
+Devuelve un array con el mismo formato que el detalle individual, en el orden pedido. Los repetidos se consultan una vez.
+
+**Un `200` significa que se consultaron todas.** Una publicación falta en el array solo si Mercado Libre confirmó que no existe (`404`). Por eso `[]` quiere decir "ninguna existe", nunca "Mercado Libre no respondió".
+
+Internamente consulta de a 20 publicaciones. Si Mercado Libre rechaza el lote (ver [`Resource deprecated`](errores.md#límites-de-mercado-libre)), lo reintenta hasta 3 veces y, si sigue rechazado, consulta esas publicaciones de a una, tres en paralelo. Las descripciones se traen de a 5 en paralelo.
 
 ```bash
 curl -s "$MELI_API_URL/meli/products/bulk?ids=MLA1538120729,MLA1424202023" \
   -H "x-internal-api-key: $INTERNAL_API_KEY"
 ```
 
-`400 At least one itemId is required` si `ids` viene vacío.
+| Error | Cuándo |
+|---|---|
+| `400 At least one itemId is required` | `ids` viene vacío. |
+| `502` con `unresolvedIds` | Mercado Libre no devolvió alguna de las publicaciones, ni en lote ni de a una. **No se devuelve una lista parcial**: se falla entera para que no se lea como "no existen". Reintentar el pedido. |
+| `429` con `Retry-After` | Mercado Libre pidió bajar el ritmo. |
+
+```json
+{
+  "statusCode": 502,
+  "message": "Mercado Libre did not return some of the requested items. Retry the request.",
+  "unresolvedIds": ["MLA1424202023"]
+}
+```
 
 ### Descripción
 

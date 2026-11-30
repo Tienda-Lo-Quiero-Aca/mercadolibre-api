@@ -110,6 +110,10 @@ type MeliMultiGetItemResponse = {
 const DELETE_MAX_ATTEMPTS = 3;
 // Mercado Libre acepta como máximo 20 ids por multiget en /items?ids=
 const MULTIGET_MAX_IDS = 20;
+const MULTIGET_MAX_ATTEMPTS = 3;
+const MULTIGET_RETRY_DELAY_MS = 200;
+// Consultas de a un id en paralelo, cuando el multiget no responde
+const SINGLE_GET_CONCURRENCY = 3;
 const DESCRIPTION_CONCURRENCY = 5;
 
 const chunk = <T>(values: T[], size: number): T[][] => {
@@ -167,23 +171,65 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
       return [];
     }
 
-    const multiGetResponse: MeliMultiGetItemResponse[] = [];
-    for (const idsChunk of chunk(normalizedIds, MULTIGET_MAX_IDS)) {
-      const response = await this.httpClient.get<
-        MeliMultiGetItemResponse[] | null
-      >(`/items?ids=${encodeURIComponent(idsChunk.join(','))}`);
+    const items = new Map<string, MeliItemResponse>();
+    // Ids que el multiget no resolvió: se consultan de a uno
+    const pending: string[] = [];
 
-      if (Array.isArray(response)) {
-        multiGetResponse.push(...response);
+    for (const idsChunk of chunk(normalizedIds, MULTIGET_MAX_IDS)) {
+      const response = await this.multiGet(idsChunk);
+
+      for (const entry of response ?? []) {
+        if (entry.code === 200 && entry.body?.id) {
+          items.set(entry.body.id, entry.body);
+        }
+      }
+
+      pending.push(...idsChunk.filter((itemId) => !items.has(itemId)));
+    }
+
+    // De a uno se distingue "no existe" (404) de "ML no respondió"
+    const unresolved: string[] = [];
+    for (const idsChunk of chunk(pending, SINGLE_GET_CONCURRENCY)) {
+      const responses = await Promise.all(
+        idsChunk.map(
+          async (itemId) =>
+            [
+              itemId,
+              await this.httpClient.getWithMeta<MeliItemResponse>(
+                `/items/${encodeURIComponent(itemId)}`,
+              ),
+            ] as const,
+        ),
+      );
+
+      for (const [itemId, response] of responses) {
+        if (response?.status === 200 && response.data) {
+          items.set(itemId, response.data);
+        } else if (response?.status !== 404) {
+          unresolved.push(itemId);
+        }
       }
     }
 
-    if (multiGetResponse.length === 0) {
-      return [];
+    // Una respuesta parcial se leería como "estos ids no existen": se falla
+    // entera para que el cliente reintente
+    if (unresolved.length > 0) {
+      this.logger.warn(
+        `Mercado Libre did not return ${unresolved.length} of ${normalizedIds.length} requested items`,
+        { unresolved },
+      );
+      throw new BadGatewayException({
+        statusCode: 502,
+        message:
+          'Mercado Libre did not return some of the requested items. Retry the request.',
+        unresolvedIds: unresolved,
+      });
     }
 
+    const foundIds = normalizedIds.filter((itemId) => items.has(itemId));
+
     const descriptionMap = new Map<string, MeliDescriptionResponse | null>();
-    for (const idsChunk of chunk(normalizedIds, DESCRIPTION_CONCURRENCY)) {
+    for (const idsChunk of chunk(foundIds, DESCRIPTION_CONCURRENCY)) {
       const descriptions = await Promise.all(
         idsChunk.map(
           async (itemId) =>
@@ -198,18 +244,41 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
       );
     }
 
-    return multiGetResponse
-      .filter(
-        (item): item is MeliMultiGetItemResponse & { body: MeliItemResponse } =>
-          item.code === 200 && !!item.body,
-      )
-      .map((item) =>
-        this.mapItemDetail(
-          item.body,
-          item.body.id ?? '',
-          descriptionMap.get(item.body.id ?? '') ?? null,
-        ),
-      );
+    return foundIds.map((itemId) =>
+      this.mapItemDetail(
+        items.get(itemId)!,
+        itemId,
+        descriptionMap.get(itemId) ?? null,
+      ),
+    );
+  }
+
+  /**
+   * Mercado Libre rechaza el multiget al azar con 403 "Resource deprecated"
+   * (en noviembre de 2026, ~1 de cada 4 llamadas). Se reintenta; si sigue
+   * rechazado devuelve null y esos ids se consultan de a uno.
+   */
+  private async multiGet(
+    itemIds: string[],
+  ): Promise<MeliMultiGetItemResponse[] | null> {
+    for (let attempt = 1; attempt <= MULTIGET_MAX_ATTEMPTS; attempt++) {
+      const response = await this.httpClient.get<
+        MeliMultiGetItemResponse[] | null
+      >(`/items?ids=${encodeURIComponent(itemIds.join(','))}`);
+
+      if (Array.isArray(response)) {
+        return response;
+      }
+
+      if (attempt < MULTIGET_MAX_ATTEMPTS) {
+        await this.sleep(MULTIGET_RETRY_DELAY_MS * attempt);
+      }
+    }
+
+    this.logger.warn(
+      `Mercado Libre multiget rejected ${MULTIGET_MAX_ATTEMPTS} times; fetching ${itemIds.length} items one by one`,
+    );
+    return null;
   }
 
   async deleteProduct(

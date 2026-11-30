@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { GetValidMeliAccessTokenInteractor } from 'src/core/interactors/GetValidMeliAccessTokenInteractor';
 import type {
   MeliDeleteResponse,
+  MeliGetResponse,
   MeliPostResponse,
   MeliPutResponse,
   MeliRequestConfig,
@@ -36,6 +37,32 @@ export class MeliHttpClient {
       });
 
       return response.data;
+    } catch (error) {
+      return MeliHttpErrorHandler.handle(error);
+    }
+  }
+
+  async getWithMeta<T>(
+    url: string,
+    config?: MeliRequestConfig,
+  ): Promise<MeliGetResponse<T> | null> {
+    try {
+      const token = await this.getToken.execute(config?.appKey);
+
+      const response = await this.client.get<T>(url, {
+        ...this.toAxiosConfig(config),
+        // 429 y 5xx siguen pasando por el handler (rate limit y 502)
+        validateStatus: (status) => status < 500 && status !== 429,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(config?.headers ?? {}),
+        },
+      });
+
+      return {
+        status: response.status,
+        data: response.data === '' ? null : (response.data ?? null),
+      };
     } catch (error) {
       return MeliHttpErrorHandler.handle(error);
     }
