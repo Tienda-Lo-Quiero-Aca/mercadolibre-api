@@ -203,8 +203,13 @@ export class GetProductsDetailController {
   @Get('bulk')
   @ApiOperation({
     summary: 'Obtener detalle de múltiples productos',
-    description:
-      'Devuelve el mismo formato del detalle individual para múltiples items usando multiget de Mercado Libre y el token default.',
+    description: `
+Devuelve el mismo formato del detalle individual para múltiples items, en el orden pedido, usando multiget de Mercado Libre y el token default.
+
+**Un 200 significa que se consultaron todos los ids.** Un id falta en el array solo si Mercado Libre confirmó que no existe (404), así que \`[]\` es "ninguno existe", nunca "ML no respondió".
+
+Mercado Libre rechaza el multiget al azar con 403 "Resource deprecated": el proxy reintenta el lote y, si sigue rechazado, consulta los ids de a uno.
+`,
   })
   @ApiQuery({
     name: 'ids',
@@ -214,8 +219,14 @@ export class GetProductsDetailController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Listado de detalles de productos',
+    description:
+      'Detalle de todos los ids que existen en Mercado Libre. Los omitidos no existen (404 de ML).',
     type: Object,
+  })
+  @ApiResponse({
+    status: 502,
+    description:
+      'Mercado Libre no devolvió alguno de los ids (ni en lote ni de a uno). La respuesta trae unresolvedIds; no se devuelve una lista parcial. Reintentar.',
   })
   async getProductsBulk(
     @Query('ids') ids?: string,

@@ -195,7 +195,7 @@ Algunas consultas responden `200` vacío cuando Mercado Libre no devuelve datos,
 | Listado de publicaciones | `items: []`, `total: 0` y `seller_id` vacío. |
 | Ventas | `results: []` y `total: 0`. |
 | Categorías principales | `[]`. |
-| Detalle en lote | Solo las publicaciones que Mercado Libre devolvió; puede ser `[]`. |
+| Detalle en lote | Nunca vacío por falla: omite solo las que Mercado Libre confirmó que no existen. Si alguna no se pudo consultar, `502` con `unresolvedIds`. |
 | Visitas de una publicación | Nunca vacío: `404`. |
 | Visitas en lote | Solo las medidas. Si no se midió ninguna de varias, `502`. |
 
@@ -209,12 +209,13 @@ Comprobados con consultas directas a Mercado Libre en noviembre de 2026:
 |---|---|---|
 | **Visitas: 1 publicación por consulta** | `400 maximum amount of items to query is 1` | Consulta de a una, tres en paralelo. |
 | **Detalle de publicaciones: 20 por consulta** | `403 Resource deprecated - client no longer allowed to consume this resource` | Agrupa de a 20. |
+| **Detalle de publicaciones: rechazos al azar** | `403 Resource deprecated` en alrededor de 1 de cada 4 consultas en lote, aunque sean pocas publicaciones (incluso una sola). El mismo lote, repetido, a veces pasa y a veces no. La consulta de a una publicación (`/items/{id}`) no falla. | Reintenta el lote hasta 3 veces y, si sigue rechazado, consulta de a una. |
 | **Coma entre números de publicación** | Con la coma tal cual, Mercado Libre responde `403 Resource deprecated`; codificada (`%2C`) funciona. | Siempre la codifica. |
 | **Consultas por minuto** | `429 Too many requests` | Responde `429` con `Retry-After`. |
 
 Dos aclaraciones:
 
-- El mensaje **`Resource deprecated` es engañoso**: Mercado Libre no dio de baja nada, es su forma de rechazar más de 20 publicaciones o la coma sin codificar.
+- El mensaje **`Resource deprecated`** aparece por tres motivos: más de 20 publicaciones, la coma sin codificar, y rechazos al azar de la consulta en lote. Los dos primeros los evita el servicio; el tercero se comprobó en noviembre de 2026 (los consumidores lo venían viendo desde hacía meses) y puede ser que Mercado Libre esté retirando la consulta en lote para esta aplicación. Si los rechazos aumentan, el servicio igual responde bien, consultando de a una, pero hace más llamadas.
 - **No hay un número oficial de consultas por minuto.** catalog-sync-api midió unas 300 por minuto en visitas antes de que Mercado Libre empiece a rechazar. Es una estimación, no un límite publicado.
 
 ---

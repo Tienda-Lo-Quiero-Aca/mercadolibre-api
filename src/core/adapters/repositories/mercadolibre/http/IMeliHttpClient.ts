@@ -9,11 +9,20 @@ export interface MeliDeleteResponse<T> {
   data: T | null;
 }
 
+export type MeliGetResponse<T> = MeliDeleteResponse<T>;
 export type MeliPutResponse<T> = MeliDeleteResponse<T>;
 export type MeliPostResponse<T> = MeliDeleteResponse<T>;
 
 export interface IMeliHttpClient {
   get<T>(path: string, config?: MeliRequestConfig): Promise<T | null>;
+  /**
+   * Como get, pero devuelve el status de los 4xx (salvo 429) en lugar de
+   * convertirlos en null: permite distinguir "no existe" de "ML no respondió".
+   */
+  getWithMeta<T>(
+    path: string,
+    config?: MeliRequestConfig,
+  ): Promise<MeliGetResponse<T> | null>;
   post<T>(
     path: string,
     body: unknown,
