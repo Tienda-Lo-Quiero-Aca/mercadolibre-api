@@ -12,6 +12,7 @@ import { MeliCategoriesModule } from './categories/MeliCategories.Module';
 import { GetProductsDetailModule } from './products/get/GetProductsDetail.Module';
 import { SellerPromotionsModule } from './promotions/SellerPromotions.Module';
 import { MeliProductDeleteQueueModule } from '../infra/queues/meli-product-delete-queue.module';
+import { MeliProductUpdateQueueModule } from '../infra/queues/meli-product-update-queue.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { MeliProductDeleteQueueModule } from '../infra/queues/meli-product-delet
     GetProductsDetailModule,
     SellerPromotionsModule,
     MeliProductDeleteQueueModule,
+    MeliProductUpdateQueueModule,
 
     // 🔐 Endpoints internos
     GetMeliTokenModule,

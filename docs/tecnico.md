@@ -10,7 +10,7 @@ Cómo está armado el código, con qué servicios habla y cómo se configura.
 2. [Dónde está cada cosa](#dónde-está-cada-cosa)
 3. [El recorrido de un pedido](#el-recorrido-de-un-pedido)
 4. [Integraciones](#integraciones)
-5. [La cola de eliminación](#la-cola-de-eliminación)
+5. [La cola de eliminación](#la-cola-de-eliminación) y [la de cambios](#la-cola-de-cambios-precio-estado-y-stock)
 6. [Reintentos y memoria](#reintentos-y-memoria)
 7. [El sitio de documentación](#el-sitio-de-documentación)
 8. [Variables de entorno](#variables-de-entorno)
@@ -38,7 +38,7 @@ src/
     ├── modules/             Módulos y providers: acá se cablea todo
     ├── guards/              Clave interna y el decorador @Public()
     ├── filters/             Traducción del 429 de Mercado Libre
-    └── infra/               Cola de eliminación (BullMQ) y sitio de documentación
+    └── infra/               Colas de eliminación y de cambios (BullMQ) y sitio de documentación
 ```
 
 A diferencia de un hexágono estricto, `core/drivers` usa NestJS (`@Injectable`, excepciones HTTP): el manejo de errores de Mercado Libre decide ahí qué código HTTP responder.
@@ -139,6 +139,31 @@ Notas:
 
 El worker marca como `UnrecoverableError` (no reintenta) los `4xx` definitivos, salvo `409` y `429`, y las publicaciones que no se pudieron leer.
 
+## La cola de cambios (precio, estado y stock)
+
+| | |
+|---|---|
+| Nombre | `meli-product-update-<appKey>`: una cola por `appKey` |
+| Encola | `POST /meli/products/bulk/update` (`MeliProductUpdateQueueService`) |
+| Procesa | `MeliProductUpdateWorkerService` + `MeliProductUpdateProcessor`, en el mismo proceso que la API |
+| Jobs por ítem | Como mucho uno esperando y uno corriendo (deduplicación por `itemId`) |
+| Concurrencia | `MELI_PRODUCT_UPDATE_CONCURRENCY` (5) por cola |
+| Límite | `MELI_PRODUCT_UPDATE_RATE_LIMIT_MAX` (10) jobs cada `MELI_PRODUCT_UPDATE_RATE_LIMIT_DURATION_MS` (1000) por cola, compartido entre réplicas (BullMQ lo lleva en Redis). Solo cuenta esta cola: el resto de las llamadas a Mercado Libre sale directo y usa la misma cuota, así que conviene dejar margen |
+| Intentos | 5, con espera exponencial desde 10 s |
+| Id del job | `<batchId>-<itemId>`; si el ítem ya tenía un job esperando, la respuesta devuelve el id de ese |
+| Retención | Completados: 7 días o 5.000. Fallidos: 14 días o 5.000. |
+
+**Gana el cambio más nuevo**, con dos piezas:
+
+- `meli-product-update:pending:<appKey>:<itemId>` (`meli-product-update-state.ts`): hash con el último valor pedido de cada campo. Cada pedido pisa el valor anterior de sus campos y se escribe *antes* de encolar. El job no lleva valores: los lee de acá al procesarse, así que un job que esperaba en la cola escribe lo más nuevo.
+- Deduplicación de BullMQ por ítem (`deduplication: { id: itemId, keepLastIfActive: true }`): si el ítem ya tiene un job esperando no se crea otro; si tiene uno corriendo, BullMQ crea uno solo para cuando termine. Nunca corren dos jobs del mismo ítem a la vez, así que no hace falta lock.
+
+Después del `PUT`, el job borra de `pending` los campos aplicados, salvo los que cambiaron mientras escribía (script Lua: compara y borra); esos los toma el job siguiente. Si no queda nada pendiente, el job termina sin llamar a Mercado Libre. La clave vence a las 24 h por si un job agota los reintentos; lo normal es que se borre enseguida.
+
+**429 de Mercado Libre:** `worker.rateLimit(Retry-After)` pausa la cola de ese `appKey` y `Worker.RateLimitError()` devuelve el job a la cola sin gastar un intento; el valor sigue pendiente. Por eso `putWithMeta` deja pasar el `429` al handler (`MeliRateLimitException`), también para el cambio de precio y la eliminación.
+
+No se reintentan (`UnrecoverableError`) los `4xx` de Mercado Libre salvo `401`, `408`, `409` y `429`, mirando el `meliStatus` que viene dentro del `502`, ni las publicaciones inexistentes. En esos casos el valor se saca de `pending`, para que no viaje de nuevo con el próximo cambio del ítem.
+
 **El Redis tiene que tener la política de memoria `noeviction`.** Con otra política, Redis puede borrar jobs de la cola cuando se queda sin memoria. BullMQ lo advierte al arrancar con `IMPORTANT! Eviction policy is … It should be "noeviction"`.
 
 ---
@@ -150,10 +175,11 @@ El worker marca como `UnrecoverableError` (no reintenta) los `4xx` definitivos, 
 | Eliminación de una publicación | Hasta 3 intentos, 1 s entre cada uno, ante `409` u *optimistic locking*. Espera 1 s después de finalizarla. | Mercado Libre tarda en reflejar el cambio de estado. |
 | Publicaciones de una campaña | 2 intentos, 300 ms entre ellos, ante error. | Fallas pasajeras del endpoint de promociones. |
 | Cola de eliminación | 5 intentos con espera exponencial. | Ver [La cola de eliminación](#la-cola-de-eliminación). |
+| Cola de cambios | 5 intentos con espera exponencial; el `429` pausa la cola sin gastar intentos. | Ver [La cola de cambios](#la-cola-de-cambios-precio-estado-y-stock). |
 | Token | Una sola renovación en curso por cuenta; los pedidos simultáneos la esperan. | Mercado Libre invalida el `refresh_token` al usarlo. |
 | Visitas | Memoria de 30 minutos, hasta 50.000 publicaciones, solo de valores medidos. | Ahorrar consultas a Mercado Libre. |
 
-Nada más reintenta: un `429` de Mercado Libre se devuelve al consumidor con `Retry-After` para que él decida cuándo volver.
+Fuera de las colas, nada más reintenta: un `429` de Mercado Libre se devuelve al consumidor con `Retry-After` para que él decida cuándo volver.
 
 La memoria de visitas y la renovación única de token viven **en el proceso**: se pierden al reiniciar y no se comparten si algún día hay más de una instancia.
 
@@ -228,6 +254,14 @@ Para sumar una página: crear el `.md` en `docs/`, agregarlo a `DOCS_PAGES` y en
 | `REDIS_USERNAME` · `REDIS_PASSWORD` | — | |
 | `REDIS_TLS` | `false` | `true`, `1` o `yes` activan TLS. |
 
+### Cola de cambios
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `MELI_PRODUCT_UPDATE_CONCURRENCY` | `5` | Jobs en paralelo por cola (por `appKey`). |
+| `MELI_PRODUCT_UPDATE_RATE_LIMIT_MAX` | `10` | Jobs como máximo por ventana, por `appKey`, compartido entre réplicas. Dejar margen para las llamadas que no pasan por la cola. |
+| `MELI_PRODUCT_UPDATE_RATE_LIMIT_DURATION_MS` | `1000` | Largo de la ventana. |
+
 El archivo `.env.example`, en la raíz del repositorio, tiene la lista completa sin valores.
 
 ---
@@ -248,6 +282,8 @@ npx tsc --noEmit         # tipos
 | `app/services/metrics/products/visits/meli-visitsService.spec.ts` | Memoria de visitas, ids omitidos, `404` individual. |
 | `core/drivers/…/visits/GetProductsVisitRepository.spec.ts` | Una consulta por id, `429` a mitad del lote, `502` si no contestó ninguno. |
 | `core/drivers/…/http/error/meliHttpError.spec.ts` | Traducción de `404`, `429` y `5xx`. |
+| `app/infra/queues/meli-product-update-request.spec.ts` | Validación del lote de cambios y unificación de ítems repetidos. |
+| `app/infra/queues/meli-product-update.processor.spec.ts` | Escribe lo pendiente y lo borra, conserva lo que cambió mientras escribía, `429` con pausa, qué se reintenta y qué no. |
 | `core/interactors/GetValidMeliAccessTokenInteractor.spec.ts` | Una sola renovación de token con pedidos simultáneos. |
 
 ---

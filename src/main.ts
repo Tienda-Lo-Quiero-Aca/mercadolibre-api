@@ -10,6 +10,7 @@ import { NextFunction, Request, Response } from 'express';
 import { swaggerConfig } from './config/swagger.config';
 import { AppModule } from './app/modules/app.module';
 import { MeliProductDeleteQueueService } from './app/infra/queues/meli-product-delete-queue.service';
+import { MeliProductUpdateQueueService } from './app/infra/queues/meli-product-update-queue.service';
 import { isValidInternalApiKey } from './app/guards/InternalApiKeyGuard';
 import { createDocsSiteRouter } from './app/infra/docs/docs-site.router';
 
@@ -61,8 +62,15 @@ async function bootstrap() {
   const serverAdapter = new ExpressAdapter();
   serverAdapter.setBasePath(BULL_BOARD_PATH);
 
+  const updateQueueService = app.get(MeliProductUpdateQueueService);
+
   createBullBoard({
-    queues: [new BullMQAdapter(queueService.getQueue())],
+    queues: [
+      new BullMQAdapter(queueService.getQueue()),
+      ...updateQueueService
+        .getQueues()
+        .map((queue) => new BullMQAdapter(queue)),
+    ],
     serverAdapter,
   });
 

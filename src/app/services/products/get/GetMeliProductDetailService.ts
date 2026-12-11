@@ -2,7 +2,9 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import type { IMeliProductDetailRepository } from 'src/core/adapters/repositories/mercadolibre/products/get/IMeliProductDetailRepository';
 import type {
   DeleteMeliProductResult,
+  MeliProductUpdateFields,
   UpdateMeliProductPriceResult,
+  UpdateMeliProductResult,
 } from 'src/core/adapters/repositories/mercadolibre/products/get/IMeliProductDetailRepository';
 import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/get/MeliProductDescription';
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
@@ -73,6 +75,27 @@ export class GetMeliProductDetailService {
     return this.meliProductDetailRepository.updateProductPrice(
       itemId,
       price,
+      appKey,
+    );
+  }
+
+  /** La validación de los campos la hace quien encola (POST /meli/products/bulk/update) */
+  async updateProduct(
+    itemId: string,
+    fields: MeliProductUpdateFields,
+    appKey = 'default',
+  ): Promise<UpdateMeliProductResult | null> {
+    if (!itemId) {
+      throw new BadRequestException('ItemId is required');
+    }
+
+    if (!['default', 'promotions-engine-api'].includes(appKey)) {
+      throw new BadRequestException(`Unsupported appKey "${appKey}"`);
+    }
+
+    return this.meliProductDetailRepository.updateProduct(
+      itemId,
+      fields,
       appKey,
     );
   }

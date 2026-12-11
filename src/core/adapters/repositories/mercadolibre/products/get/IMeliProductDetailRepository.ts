@@ -22,6 +22,21 @@ export interface UpdateMeliProductPriceResult {
   lastUpdated: string | null;
 }
 
+export interface MeliProductUpdateFields {
+  price?: number;
+  status?: string;
+  availableQuantity?: number;
+}
+
+export interface UpdateMeliProductResult {
+  id: string;
+  appKey: string;
+  price: number | null;
+  status: string | null;
+  availableQuantity: number | null;
+  lastUpdated: string | null;
+}
+
 export interface IMeliProductDetailRepository {
   getProductDetail(itemId: string): Promise<MeliProductDetail | null>;
   getProductsDetail(itemIds: string[]): Promise<MeliProductDetail[]>;
@@ -34,6 +49,12 @@ export interface IMeliProductDetailRepository {
     price: number,
     appKey?: string,
   ): Promise<UpdateMeliProductPriceResult | null>;
+  /** PUT /items/:itemId con los campos que vengan; null si el ítem no existe */
+  updateProduct(
+    itemId: string,
+    fields: MeliProductUpdateFields,
+    appKey?: string,
+  ): Promise<UpdateMeliProductResult | null>;
   getProductDescription(itemId: string): Promise<MeliProductDescription | null>;
   getListingPrices(
     itemId: string,

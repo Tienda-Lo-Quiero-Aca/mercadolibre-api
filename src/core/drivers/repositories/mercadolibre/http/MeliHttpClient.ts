@@ -136,7 +136,8 @@ export class MeliHttpClient {
 
       const response = await this.client.put<T>(url, body, {
         ...this.toAxiosConfig(config),
-        validateStatus: (status) => status < 500,
+        // 429 pasa por el handler: MeliRateLimitException con el Retry-After
+        validateStatus: (status) => status < 500 && status !== 429,
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
