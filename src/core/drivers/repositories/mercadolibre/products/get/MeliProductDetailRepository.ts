@@ -16,6 +16,7 @@ import {
   MeliProductUpdateFields,
   UpdateMeliProductPriceResult,
   UpdateMeliProductResult,
+  GetProductsDetailOptions,
 } from 'src/core/adapters/repositories/mercadolibre/products/get/IMeliProductDetailRepository';
 import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/get/MeliProductDescription';
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
@@ -160,7 +161,12 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
     }
   }
 
-  async getProductsDetail(itemIds: string[]): Promise<MeliProductDetail[]> {
+  async getProductsDetail(
+    itemIds: string[],
+    options: GetProductsDetailOptions = {},
+  ): Promise<MeliProductDetail[]> {
+    const includeDescription = options.includeDescription ?? true;
+
     const normalizedIds = [
       ...new Set(
         itemIds
@@ -231,7 +237,8 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
     const foundIds = normalizedIds.filter((itemId) => items.has(itemId));
 
     const descriptionMap = new Map<string, MeliDescriptionResponse | null>();
-    for (const idsChunk of chunk(foundIds, DESCRIPTION_CONCURRENCY)) {
+    const descriptionIds = includeDescription ? foundIds : [];
+    for (const idsChunk of chunk(descriptionIds, DESCRIPTION_CONCURRENCY)) {
       const descriptions = await Promise.all(
         idsChunk.map(
           async (itemId) =>
