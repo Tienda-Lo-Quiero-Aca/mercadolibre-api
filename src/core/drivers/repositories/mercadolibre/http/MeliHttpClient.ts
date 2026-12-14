@@ -22,6 +22,23 @@ export class MeliHttpClient {
       baseURL: 'https://api.mercadolibre.com',
       timeout: 5000,
     });
+
+    // Un 429 en un PUT pasa por el handler como error (MeliRateLimitException
+    // con el Retry-After), aunque putWithMeta acepte los 4xx como respuesta:
+    // la cola de cambios en lote pausa lo que pide Mercado Libre
+    this.client.interceptors.response.use((response) =>
+      response.status === 429 && response.config.method === 'put'
+        ? Promise.reject(
+            new axios.AxiosError(
+              `Request failed with status code ${response.status}`,
+              axios.AxiosError.ERR_BAD_REQUEST,
+              response.config,
+              response.request,
+              response,
+            ),
+          )
+        : response,
+    );
   }
 
   async get<T>(url: string, config?: MeliRequestConfig): Promise<T | null> {
@@ -136,8 +153,7 @@ export class MeliHttpClient {
 
       const response = await this.client.put<T>(url, body, {
         ...this.toAxiosConfig(config),
-        // 429 pasa por el handler: MeliRateLimitException con el Retry-After
-        validateStatus: (status) => status < 500 && status !== 429,
+        validateStatus: (status) => status < 500,
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
