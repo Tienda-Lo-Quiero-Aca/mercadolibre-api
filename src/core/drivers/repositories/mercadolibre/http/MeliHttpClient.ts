@@ -1,4 +1,4 @@
-import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { Injectable } from '@nestjs/common';
 import { GetValidMeliAccessTokenInteractor } from 'src/core/interactors/GetValidMeliAccessTokenInteractor';
 import type {
@@ -26,15 +26,15 @@ export class MeliHttpClient {
 
   async get<T>(url: string, config?: MeliRequestConfig): Promise<T | null> {
     try {
-      const token = await this.getToken.execute(config?.appKey);
-
-      const response = await this.client.get<T>(url, {
-        ...this.toAxiosConfig(config),
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(config?.headers ?? {}),
-        },
-      });
+      const response = await this.send<T>(config?.appKey, (token) =>
+        this.client.get<T>(url, {
+          ...this.toAxiosConfig(config),
+          headers: {
+            Authorization: `Bearer ${token}`,
+            ...(config?.headers ?? {}),
+          },
+        }),
+      );
 
       return response.data;
     } catch (error) {
@@ -47,17 +47,17 @@ export class MeliHttpClient {
     config?: MeliRequestConfig,
   ): Promise<MeliGetResponse<T> | null> {
     try {
-      const token = await this.getToken.execute(config?.appKey);
-
-      const response = await this.client.get<T>(url, {
-        ...this.toAxiosConfig(config),
-        // 429 y 5xx siguen pasando por el handler (rate limit y 502)
-        validateStatus: (status) => status < 500 && status !== 429,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(config?.headers ?? {}),
-        },
-      });
+      const response = await this.send<T>(config?.appKey, (token) =>
+        this.client.get<T>(url, {
+          ...this.toAxiosConfig(config),
+          // 429 y 5xx siguen pasando por el handler (rate limit y 502)
+          validateStatus: (status) => status < 500 && status !== 429,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            ...(config?.headers ?? {}),
+          },
+        }),
+      );
 
       return {
         status: response.status,
@@ -74,15 +74,15 @@ export class MeliHttpClient {
     config?: MeliRequestConfig,
   ): Promise<T | null> {
     try {
-      const token = await this.getToken.execute(config?.appKey);
-
-      const response = await this.client.post<T>(url, body, {
-        ...this.toAxiosConfig(config),
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(config?.headers ?? {}),
-        },
-      });
+      const response = await this.send<T>(config?.appKey, (token) =>
+        this.client.post<T>(url, body, {
+          ...this.toAxiosConfig(config),
+          headers: {
+            Authorization: `Bearer ${token}`,
+            ...(config?.headers ?? {}),
+          },
+        }),
+      );
 
       return response.data;
     } catch (error) {
@@ -96,17 +96,17 @@ export class MeliHttpClient {
     config?: MeliRequestConfig,
   ): Promise<MeliPostResponse<T> | null> {
     try {
-      const token = await this.getToken.execute(config?.appKey);
-
-      const response = await this.client.post<T>(url, body, {
-        ...this.toAxiosConfig(config),
-        validateStatus: (status) => status < 500,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          ...(config?.headers ?? {}),
-        },
-      });
+      const response = await this.send<T>(config?.appKey, (token) =>
+        this.client.post<T>(url, body, {
+          ...this.toAxiosConfig(config),
+          validateStatus: (status) => status < 500,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            ...(config?.headers ?? {}),
+          },
+        }),
+      );
 
       return {
         status: response.status,
@@ -132,17 +132,17 @@ export class MeliHttpClient {
     config?: MeliRequestConfig,
   ): Promise<MeliPutResponse<T> | null> {
     try {
-      const token = await this.getToken.execute(config?.appKey);
-
-      const response = await this.client.put<T>(url, body, {
-        ...this.toAxiosConfig(config),
-        validateStatus: (status) => status < 500,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          ...(config?.headers ?? {}),
-        },
-      });
+      const response = await this.send<T>(config?.appKey, (token) =>
+        this.client.put<T>(url, body, {
+          ...this.toAxiosConfig(config),
+          validateStatus: (status) => status < 500,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            ...(config?.headers ?? {}),
+          },
+        }),
+      );
 
       return {
         status: response.status,
@@ -163,21 +163,21 @@ export class MeliHttpClient {
     config?: MeliRequestConfig,
   ): Promise<MeliDeleteResponse<T> | null> {
     try {
-      const token = await this.getToken.execute(config?.appKey);
+      const response = await this.send<T>(config?.appKey, (token) => {
+        console.log('[MELI HTTP DELETE] request', {
+          appKey: config?.appKey ?? 'default',
+          url,
+          token: maskToken(token),
+        });
 
-      console.log('[MELI HTTP DELETE] request', {
-        appKey: config?.appKey ?? 'default',
-        url,
-        token: maskToken(token),
-      });
-
-      const response = await this.client.delete<T>(url, {
-        ...this.toAxiosConfig(config),
-        validateStatus: (status) => status < 500,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(config?.headers ?? {}),
-        },
+        return this.client.delete<T>(url, {
+          ...this.toAxiosConfig(config),
+          validateStatus: (status) => status < 500,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            ...(config?.headers ?? {}),
+          },
+        });
       });
 
       return {
@@ -187,6 +187,34 @@ export class MeliHttpClient {
     } catch (error) {
       return MeliHttpErrorHandler.handle(error);
     }
+  }
+
+  /**
+   * Manda el pedido con el token vigente. El token se cachea en memoria, asi
+   * que un 401 significa que ese token dejo de valer (lo refresco otro proceso
+   * o se revoco): se descarta y se reintenta una sola vez con el de madre-api.
+   * Reintentar es seguro aun en POST, PUT y DELETE: con 401 Meli no ejecuto
+   * nada.
+   */
+  private async send<T>(
+    appKey: string | undefined,
+    request: (token: string) => Promise<AxiosResponse<T>>,
+  ): Promise<AxiosResponse<T>> {
+    const token = await this.getToken.execute(appKey);
+
+    try {
+      const response = await request(token);
+      if (response.status !== 401) {
+        return response;
+      }
+    } catch (error) {
+      if (!(axios.isAxiosError(error) && error.response?.status === 401)) {
+        throw error;
+      }
+    }
+
+    this.getToken.invalidate(appKey);
+    return request(await this.getToken.execute(appKey));
   }
 
   private toAxiosConfig(

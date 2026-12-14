@@ -14,6 +14,24 @@ export class GetValidMeliAccessTokenInteractor {
   // refresh_token al usarlo, así que dos refresh concurrentes rompen el segundo.
   private readonly inFlightRefresh = new Map<string, Promise<string>>();
 
+  /**
+   * El token vigente por appKey, en memoria.
+   *
+   * Antes cada llamada a Mercado Libre le pedia el token a madre-api, asi que
+   * un lote de /meli/products/bulk eran ~21 llamadas a Meli y otras ~21 a
+   * madre-api, y en paralelo madre-api pasaba a ser el cuello. El token dura
+   * horas: se reusa hasta 5 minutos antes de vencer, igual que el umbral de
+   * refresh.
+   *
+   * Si otro proceso lo refresca o se revoca, Meli responde 401 y el cliente
+   * HTTP llama a invalidate() y reintenta con el que tenga madre-api.
+   */
+  private readonly cache = new Map<string, MeliToken>();
+
+  // Una sola lectura a madre-api en vuelo por appKey: con el cache frio, los
+  // 200 pedidos concurrentes del webhook no salen todos juntos a buscarlo.
+  private readonly inFlightFetch = new Map<string, Promise<MeliToken | null>>();
+
   constructor(
     @Inject('IMadreMeliTokenRepository')
     private readonly tokenRepository: IMadreMeliTokenRepository,
@@ -23,7 +41,12 @@ export class GetValidMeliAccessTokenInteractor {
   ) {}
 
   async execute(appKey = 'default'): Promise<string> {
-    const token = await this.tokenRepository.getToken(appKey);
+    const cached = this.cache.get(appKey);
+    if (cached && this.isTokenValid(cached)) {
+      return cached.access_token;
+    }
+
+    const token = await this.fetchStoredToken(appKey);
 
     if (!token) {
       throw new UnauthorizedException(
@@ -32,6 +55,7 @@ export class GetValidMeliAccessTokenInteractor {
     }
 
     if (this.isTokenValid(token)) {
+      this.cache.set(appKey, token);
       return token.access_token;
     }
 
@@ -46,6 +70,25 @@ export class GetValidMeliAccessTokenInteractor {
     this.inFlightRefresh.set(appKey, refresh);
 
     return refresh;
+  }
+
+  /** Descarta el token en memoria: el proximo execute() lo vuelve a leer. */
+  invalidate(appKey = 'default'): void {
+    this.cache.delete(appKey);
+  }
+
+  private fetchStoredToken(appKey: string): Promise<MeliToken | null> {
+    const pending = this.inFlightFetch.get(appKey);
+    if (pending) {
+      return pending;
+    }
+
+    const fetch = this.tokenRepository.getToken(appKey).finally(() => {
+      this.inFlightFetch.delete(appKey);
+    });
+    this.inFlightFetch.set(appKey, fetch);
+
+    return fetch;
   }
 
   private async refresh(token: MeliToken, appKey: string): Promise<string> {
@@ -67,16 +110,16 @@ export class GetValidMeliAccessTokenInteractor {
       );
     }
 
-    await this.tokenRepository.updateToken(
-      {
-        app_key: appKey,
-        access_token: refreshed.access_token,
-        refresh_token: refreshed.refresh_token,
-        expires_in: refreshed.expires_in,
-        expires_at: new Date(Date.now() + refreshed.expires_in * 1000),
-      },
-      appKey,
-    );
+    const stored: MeliToken = {
+      app_key: appKey,
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token,
+      expires_in: refreshed.expires_in,
+      expires_at: new Date(Date.now() + refreshed.expires_in * 1000),
+    };
+
+    await this.tokenRepository.updateToken(stored, appKey);
+    this.cache.set(appKey, stored);
 
     console.log(`[MELI TOKEN] token refreshed and stored for app "${appKey}"`, {
       token: maskToken(refreshed.access_token),
