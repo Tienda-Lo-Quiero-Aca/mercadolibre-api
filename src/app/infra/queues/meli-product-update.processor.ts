@@ -7,6 +7,7 @@ import type {
 import { MeliRateLimitException } from 'src/core/drivers/repositories/mercadolibre/http/error/meliHttpError';
 import {
   changedFields,
+  MeliProductChangeField,
   MeliProductChanges,
   UpdateMeliProductJobData,
   UpdateMeliProductJobResult,
@@ -25,7 +26,7 @@ export interface MeliProductUpdater {
 }
 
 export interface MeliProductUpdateJobContext {
-  job: Pick<Job<UpdateMeliProductJobData>, 'data'>;
+  job: Pick<Job<UpdateMeliProductJobData>, 'data' | 'updateData'>;
   /** worker.rateLimit: pausa la cola del appKey entera */
   rateLimit(delayMs: number): Promise<void>;
 }
@@ -40,6 +41,8 @@ export interface MeliProductUpdateJobContext {
  *   cola sin gastar un intento. El valor queda pendiente.
  * - Si Mercado Libre rechaza el valor no se reintenta y el valor se descarta,
  *   para que no viaje de nuevo con el próximo cambio del ítem.
+ * - Si contesta OK pero algún campo quedó con otro valor, el job falla sin
+ *   reintento, con lo pedido y lo que devolvió ML en el motivo.
  */
 export class MeliProductUpdateProcessor {
   constructor(
@@ -52,25 +55,51 @@ export class MeliProductUpdateProcessor {
   ): Promise<UpdateMeliProductJobResult> {
     const { itemId, appKey } = context.job.data;
     const pending = await this.state.getPending(appKey, itemId);
+    await this.showChanges(context, pending);
 
     if (changedFields(pending).length === 0) {
       return { itemId, appKey, applied: {}, meli: null };
     }
 
     const result = await this.update(context, pending);
+    // También lo que no quedó: reintentar con el mismo valor da lo mismo
     await this.state.clearApplied(appKey, itemId, pending);
 
-    return {
-      itemId,
-      appKey,
-      applied: pending,
-      meli: {
-        price: result.price,
-        status: result.status,
-        availableQuantity: result.availableQuantity,
-        lastUpdated: result.lastUpdated,
-      },
+    const meli = {
+      price: result.price,
+      originalPrice: result.originalPrice,
+      status: result.status,
+      availableQuantity: result.availableQuantity,
+      subStatus: result.subStatus,
+      lastUpdated: result.lastUpdated,
     };
+
+    // ML puede contestar 200 sin aplicar un campo (p. ej. no activa un ítem
+    // con la foto en proceso o con datos faltantes): se marca como fallido
+    const notApplied = notAppliedFields(pending, meli);
+    if (notApplied.length > 0) {
+      throw new UnrecoverableError(
+        JSON.stringify({
+          message: `Mercado Libre did not apply ${notApplied.join(', ')} to ${itemId}`,
+          requested: pending,
+          meli,
+        }),
+      );
+    }
+
+    return { itemId, appKey, applied: pending, meli };
+  }
+
+  /** jobData.changes, solo para Bull Board: lo que este intento va a escribir */
+  private async showChanges(
+    context: MeliProductUpdateJobContext,
+    changes: MeliProductChanges,
+  ): Promise<void> {
+    try {
+      await context.job.updateData({ ...context.job.data, changes });
+    } catch {
+      // Visual: no frena la escritura en Mercado Libre
+    }
   }
 
   private async update(
@@ -103,6 +132,25 @@ export class MeliProductUpdateProcessor {
     return result;
   }
 }
+
+/**
+ * Campos pedidos cuyo valor en la respuesta de ML es otro; null en ML es
+ * desconocido. En promoción ML devuelve en price el precio con descuento y en
+ * original_price el de lista: el precio pedido vale si coincide con cualquiera.
+ */
+const notAppliedFields = (
+  requested: MeliProductChanges,
+  meli: Pick<
+    UpdateMeliProductResult,
+    'price' | 'originalPrice' | 'status' | 'availableQuantity'
+  >,
+): MeliProductChangeField[] =>
+  changedFields(requested).filter((field) => {
+    if (meli[field] === null || meli[field] === requested[field]) {
+      return false;
+    }
+    return !(field === 'price' && meli.originalPrice === requested.price);
+  });
 
 const isUnrecoverable = (error: unknown): boolean => {
   if (!(error instanceof HttpException)) {

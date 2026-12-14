@@ -39,6 +39,13 @@ export interface UpdateMeliProductJobData {
   appKey: MeliProductUpdateAppKey;
   /** Lote que creó el job; si el ítem ya tenía un job pendiente, es el de ese lote */
   batchId: string;
+  /**
+   * Solo para verlo en Bull Board: lo que el job va a escribir. Se llena al
+   * encolar, se actualiza si llega otro cambio mientras espera y, en cada
+   * intento, se pisa con lo que el processor leyó de Redis. El processor no
+   * lo usa: escribe lo que hay en Redis.
+   */
+  changes?: MeliProductChanges;
 }
 
 export interface UpdateMeliProductJobResult {
@@ -50,6 +57,8 @@ export interface UpdateMeliProductJobResult {
     price: number | null;
     status: string | null;
     availableQuantity: number | null;
+    originalPrice: number | null;
+    subStatus: string[] | null;
     lastUpdated: string | null;
   } | null;
 }

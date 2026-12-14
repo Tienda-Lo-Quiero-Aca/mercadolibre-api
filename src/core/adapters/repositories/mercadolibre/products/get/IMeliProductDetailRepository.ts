@@ -34,6 +34,10 @@ export interface UpdateMeliProductResult {
   price: number | null;
   status: string | null;
   availableQuantity: number | null;
+  /** Precio de lista cuando está en promoción (price es el de descuento); null si no */
+  originalPrice: number | null;
+  /** Motivo de ML del estado (paused_by_seller, out_of_stock, picture_download_pending…) */
+  subStatus: string[] | null;
   lastUpdated: string | null;
 }
 

@@ -65,7 +65,7 @@ Recibe de 1 a ${BULK_UPDATE_MAX_ITEMS} publicaciones con los campos a cambiar (\
         },
       },
       example: {
-        appKey: 'promotions-engine-api',
+        appKey: 'default',
         items: [
           { itemId: 'MLA1757293798', price: 943999 },
           { itemId: 'MLA1496032965', status: 'paused', availableQuantity: 0 },
@@ -80,7 +80,7 @@ Recibe de 1 a ${BULK_UPDATE_MAX_ITEMS} publicaciones con los campos a cambiar (\
       example: {
         batchId: '1a895bad-d2f8-4d83-8f98-9112105c456b',
         queued: 2,
-        appKey: 'promotions-engine-api',
+        appKey: 'default',
         jobs: [
           {
             itemId: 'MLA1757293798',

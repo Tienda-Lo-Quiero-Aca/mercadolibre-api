@@ -156,13 +156,15 @@ El worker marca como `UnrecoverableError` (no reintenta) los `4xx` definitivos, 
 **Gana el cambio más nuevo**, con dos piezas:
 
 - `meli-product-update:pending:<appKey>:<itemId>` (`meli-product-update-state.ts`): hash con el último valor pedido de cada campo. Cada pedido pisa el valor anterior de sus campos y se escribe *antes* de encolar. El job no lleva valores: los lee de acá al procesarse, así que un job que esperaba en la cola escribe lo más nuevo.
-- Deduplicación de BullMQ por ítem (`deduplication: { id: itemId, keepLastIfActive: true }`): si el ítem ya tiene un job esperando no se crea otro; si tiene uno corriendo, BullMQ crea uno solo para cuando termine. Nunca corren dos jobs del mismo ítem a la vez, así que no hace falta lock.
+- Deduplicación de BullMQ por ítem (`deduplication: { id: itemId, keepLastIfActive: true }`): si el ítem ya tiene un job esperando no se crea otro; si tiene uno corriendo, BullMQ crea uno solo para cuando termine. Nunca corren dos jobs del mismo ítem a la vez, así que no hace falta lock. `jobData.changes` es una copia para Bull Board: se arma con lo pendiente del ítem al encolar, se refresca en el job que ya esperaba y el processor la pisa con lo que lee de `pending` en cada intento; nada la lee para escribir. Con un job corriendo, `addBulk` devuelve ese job pero BullMQ guarda el nuevo con el `jobId` pedido; por eso la respuesta mira el estado del job devuelto (`applyingJobId`) para informar el que va a escribir el cambio.
 
 Después del `PUT`, el job borra de `pending` los campos aplicados, salvo los que cambiaron mientras escribía (script Lua: compara y borra); esos los toma el job siguiente. Si no queda nada pendiente, el job termina sin llamar a Mercado Libre. La clave vence a las 24 h por si un job agota los reintentos; lo normal es que se borre enseguida.
 
 **429 de Mercado Libre:** `worker.rateLimit(Retry-After)` pausa la cola de ese `appKey` y `Worker.RateLimitError()` devuelve el job a la cola sin gastar un intento; el valor sigue pendiente. Por eso `putWithMeta` deja pasar el `429` al handler (`MeliRateLimitException`), también para el cambio de precio y la eliminación.
 
 No se reintentan (`UnrecoverableError`) los `4xx` de Mercado Libre salvo `401`, `408`, `409` y `429`, mirando el `meliStatus` que viene dentro del `502`, ni las publicaciones inexistentes. En esos casos el valor se saca de `pending`, para que no viaje de nuevo con el próximo cambio del ítem.
+
+Después del `PUT` se compara cada campo pedido con la respuesta de Mercado Libre: si alguno quedó distinto (Mercado Libre contesta `200` sin activar, por ejemplo, una publicación con la foto en proceso), el job falla con `UnrecoverableError` y el motivo lleva `requested` y `meli`. Un campo que la respuesta no trae no cuenta como distinto. El precio también vale si coincide con `original_price`: en promoción Mercado Libre devuelve ahí el de lista y en `price` el de descuento. No se pudo verificar con una cuenta de prueba (no pueden tener promociones).
 
 **El Redis tiene que tener la política de memoria `noeviction`.** Con otra política, Redis puede borrar jobs de la cola cuando se queda sin memoria. BullMQ lo advierte al arrancar con `IMPORTANT! Eviction policy is … It should be "noeviction"`.
 

@@ -155,6 +155,7 @@ describe('MeliProductDetailRepository.updateProduct', () => {
           price: 200,
           status: 'paused',
           available_quantity: 0,
+          sub_status: ['out_of_stock'],
           last_updated: '2026-12-11T10:00:00.000Z',
         },
       })),
@@ -180,6 +181,8 @@ describe('MeliProductDetailRepository.updateProduct', () => {
       price: 200,
       status: 'paused',
       availableQuantity: 0,
+      originalPrice: null,
+      subStatus: ['out_of_stock'],
       lastUpdated: '2026-12-11T10:00:00.000Z',
     });
   });

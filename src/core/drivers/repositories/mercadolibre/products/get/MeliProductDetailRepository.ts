@@ -470,6 +470,10 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
       status: item?.status ?? fields.status ?? null,
       availableQuantity:
         item?.available_quantity ?? fields.availableQuantity ?? null,
+      originalPrice: item?.original_price ?? null,
+      subStatus: Array.isArray(item?.sub_status)
+        ? this.toStringArray(item.sub_status)
+        : null,
       lastUpdated: item?.last_updated ?? null,
     };
   }
