@@ -13,7 +13,9 @@ import type {
 import {
   DeleteMeliProductResult,
   IMeliProductDetailRepository,
+  MeliProductUpdateFields,
   UpdateMeliProductPriceResult,
+  UpdateMeliProductResult,
 } from 'src/core/adapters/repositories/mercadolibre/products/get/IMeliProductDetailRepository';
 import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/get/MeliProductDescription';
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
@@ -425,6 +427,57 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
     };
   }
 
+  async updateProduct(
+    itemId: string,
+    fields: MeliProductUpdateFields,
+    appKey = 'default',
+  ): Promise<UpdateMeliProductResult | null> {
+    if (!itemId) return null;
+
+    const body: Record<string, unknown> = {};
+    if (fields.price !== undefined) body.price = fields.price;
+    if (fields.status !== undefined) body.status = fields.status;
+    if (fields.availableQuantity !== undefined) {
+      body.available_quantity = fields.availableQuantity;
+    }
+
+    // Un solo PUT, sin GET previo: cada llamada cuenta para el límite de ML
+    const response = await this.httpClient.putWithMeta<MeliItemResponse>(
+      `/items/${encodeURIComponent(itemId)}`,
+      body,
+      { appKey },
+    );
+
+    if (response?.status === 404) {
+      return null;
+    }
+
+    if (!response || !this.isSuccessful(response.status)) {
+      throw this.createMutationError(
+        itemId,
+        'update',
+        response?.status,
+        response?.data,
+      );
+    }
+
+    const item = response.data;
+
+    return {
+      id: item?.id ?? itemId,
+      appKey,
+      price: item?.price ?? fields.price ?? null,
+      status: item?.status ?? fields.status ?? null,
+      availableQuantity:
+        item?.available_quantity ?? fields.availableQuantity ?? null,
+      originalPrice: item?.original_price ?? null,
+      subStatus: Array.isArray(item?.sub_status)
+        ? this.toStringArray(item.sub_status)
+        : null,
+      lastUpdated: item?.last_updated ?? null,
+    };
+  }
+
   async getProductDescription(
     itemId: string,
   ): Promise<MeliProductDescription | null> {
@@ -573,7 +626,7 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
 
   private createMutationError(
     itemId: string,
-    operation: 'close' | 'delete' | 'update_price',
+    operation: 'close' | 'delete' | 'update_price' | 'update',
     status?: number,
     response?: unknown,
   ): HttpException {

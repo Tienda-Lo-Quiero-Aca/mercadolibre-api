@@ -306,6 +306,53 @@ curl -s -X POST "$MELI_API_URL/meli/products/bulk/delete" \
 
 Los números repetidos se encolan una vez. Errores: `400 At least one item id is required`, `400 Unsupported appKey`. Qué se reintenta y qué no está en [Errores y límites](errores.md#eliminación-en-lote-qué-se-reintenta).
 
+### Cambiar precio, estado y stock en lote
+
+```
+POST /meli/products/bulk/update
+```
+
+Encola de 1 a 500 publicaciones con los campos a cambiar y responde `202` enseguida. Cada publicación se escribe en segundo plano con un solo `PUT /items/:id`. El avance se ve en `/admin/queues`, en la cola `meli-product-update-<appKey>`.
+
+| Campo | Tipo | Por defecto | Descripción |
+|---|---|---|---|
+| `items[].itemId` | body | — | Número de publicación (`MLA…`). |
+| `items[].price` | body | — | Precio nuevo, mayor a cero. |
+| `items[].status` | body | — | `active`, `paused` o `closed`. |
+| `items[].availableQuantity` | body | — | Stock nuevo, entero desde 0. |
+| `appKey` | body | `default` | `default` o `promotions-engine-api`. |
+
+Cada ítem necesita al menos uno de `price`, `status` o `availableQuantity`.
+
+```bash
+curl -s -X POST "$MELI_API_URL/meli/products/bulk/update" \
+  -H "x-internal-api-key: $INTERNAL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"items": [{"itemId": "MLA1757293798", "price": 943999}, {"itemId": "MLA1496032965", "status": "paused", "availableQuantity": 0}]}'
+```
+
+```json
+{
+  "batchId": "1a895bad-d2f8-4d83-8f98-9112105c456b",
+  "queued": 2,
+  "appKey": "default",
+  "jobs": [
+    { "itemId": "MLA1757293798", "jobId": "1a895bad-…-MLA1757293798", "changes": { "price": 943999 } },
+    { "itemId": "MLA1496032965", "jobId": "1a895bad-…-MLA1496032965", "changes": { "status": "paused", "availableQuantity": 0 } }
+  ]
+}
+```
+
+- **Gana el cambio más nuevo.** Si llegan dos cambios del mismo campo para la misma publicación, se aplica el último que llegó al servicio y el anterior se descarta, aunque todavía esté en la cola. Campos distintos no se pisan: un precio y después un stock se aplican los dos.
+- **Un ítem repetido en el mismo pedido** se unifica en un solo cambio; campo por campo gana el que está más abajo.
+- **Un ítem que ya tenía un cambio esperando** no suma otro job: el que esperaba escribe el valor nuevo, y `jobId` es el de ese job.
+- **Un ítem con un cambio escribiéndose en ese momento** suma un job que corre cuando termina el actual, y `jobId` es el de ese job nuevo. Si llega otro cambio del ítem antes de que termine, el job que corre es el del último pedido (escribe los dos valores) y el `jobId` del anterior no llega a existir.
+- **Si un ítem es inválido** responde `400` con `errors` (`index`, `itemId`, `message` de cada uno) y no encola ninguno. También `400 Unsupported appKey`.
+
+En Bull Board, `jobData.changes` de cada job muestra lo que va a escribir: se llena al encolar, se actualiza si llega otro cambio del ítem mientras espera y, en cada intento, pasa a ser lo que el job leyó de Redis. Es solo para verlo: el job escribe lo que hay en Redis.
+
+Qué se reintenta y cómo se respeta el límite de Mercado Libre está en [Errores y límites](errores.md#cambios-en-lote-límite-y-reintentos).
+
 ---
 
 ## Visitas

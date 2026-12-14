@@ -113,6 +113,8 @@ Mercado Libre limita cuántas consultas acepta por minuto. Cuando corta, el serv
 
 **Qué hacer:** esperar los segundos indicados y reintentar. Si Mercado Libre no informa cuánto esperar, el servicio indica 60.
 
+**En los cambios en lote** (`POST /meli/products/bulk/update`) el `429` no llega al consumidor: la cola espera y sigue sola. Ver [Cambios en lote](#cambios-en-lote-límite-y-reintentos).
+
 **En las visitas en lote** es distinto: si Mercado Libre corta a mitad del lote, la respuesta es `200` con las publicaciones medidas hasta ahí y sin las demás. El `429` aparece solo si no se llegó a medir ninguna. Las que faltan se vuelven a pedir en la pasada siguiente.
 
 ---
@@ -155,6 +157,7 @@ Si Mercado Libre se niega a finalizar, eliminar o cambiar el precio de una publi
 | `close` | Finalizar la publicación antes de eliminarla. |
 | `delete` | Eliminarla. |
 | `update_price` | Cambiar el precio. |
+| `update` | Cambio en lote de precio, estado o stock (queda en el job de la cola, no en una respuesta HTTP). |
 | `upload_invoice` | Adjuntar la factura a una venta (el mensaje nombra el carrito: `Mercado Libre could not attach the invoice to pack …`). |
 
 Si Mercado Libre respondió `403` (falta de permiso sobre la publicación), el código es `403 Forbidden` en lugar de `502`. **Qué hacer:** leer `meliResponse`; casi siempre es la publicación en un estado que no admite el cambio, o una cuenta que no es la dueña.
@@ -234,3 +237,20 @@ Cada publicación del lote se procesa por separado. Lo que falla se trata así:
 | Cuenta inválida u otro `4xx` | No. |
 
 Entre intentos espera 30 segundos y duplica la espera cada vez. Las eliminaciones completadas se ven en Bull Board durante 7 días; las que fallaron del todo, durante 14.
+
+---
+
+## Cambios en lote: límite y reintentos
+
+Cada publicación del lote se procesa por separado, con un límite de cambios por segundo por `appKey` (`MELI_PRODUCT_UPDATE_RATE_LIMIT_*`).
+
+| Causa | ¿Se reintenta? |
+|---|---|
+| Mercado Libre limitó por tasa (`429`) | Sí, **sin gastar intentos**: la cola de ese `appKey` se pausa lo que indica `Retry-After`. |
+| Mercado Libre no respondió o tuvo un error interno | Sí, hasta 5 intentos. |
+| La publicación estaba siendo modificada (`409`) o el token falló (`401`) | Sí, hasta 5 intentos. |
+| Mercado Libre rechazó el valor (`400`, por ejemplo stock en una publicación con variantes) | No. El motivo queda en el job y el valor se descarta. |
+| Falta de permiso (`403`) o la publicación no existe | No. |
+| Mercado Libre contestó OK pero el campo quedó con otro valor (por ejemplo no activa una publicación con la foto en proceso: la activa sola cuando termina de procesarla) | No. El job falla con `Mercado Libre did not apply <campo>`, lo pedido (`requested`) y lo que tiene Mercado Libre (`meli`, con `subStatus`, que dice por qué: `picture_download_pending`, `out_of_stock`…); el valor se descarta. Los demás campos del mismo cambio sí quedaron aplicados. En una publicación en promoción, el precio cuenta como aplicado si Mercado Libre lo devuelve en `price` o en `original_price` (el de lista). |
+
+Entre intentos espera 10 segundos y duplica la espera cada vez. Los jobs fallidos quedan 14 días en Bull Board (`/admin/queues`) con el motivo, hasta 5000 por cola. Un cambio que quedó viejo porque llegó otro más nuevo no es un error: nunca se manda, y el job termina bien con lo que escribió en `applied` (vacío si otro job ya lo había aplicado).

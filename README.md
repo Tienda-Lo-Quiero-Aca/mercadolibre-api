@@ -9,7 +9,7 @@ Los demás servicios no hablan directo con Mercado Libre: le piden a este servic
 | | |
 |---|---|
 | **Publicaciones** | Lista las publicaciones de la cuenta y devuelve el detalle, la descripción y la comisión de cada una. |
-| **Cambios en publicaciones** | Cambia el precio y elimina publicaciones, de a una o en lote (en segundo plano, con reintentos). |
+| **Cambios en publicaciones** | Cambia el precio y elimina publicaciones, de a una o en lote. En lote también cambia estado y stock, en segundo plano, respetando el límite de Mercado Libre y quedándose con el último valor. |
 | **Visitas** | Devuelve el total de visitas de cada publicación, de a una o en lote. |
 | **Ventas** | Lista las ventas de la cuenta, en general o de una publicación. |
 | **Categorías** | Devuelve el árbol de categorías de Mercado Libre Argentina. |
@@ -29,7 +29,7 @@ flowchart LR
     CS & MA & AI & PA -->|x-internal-api-key| API[MercadoLibre API]
     API -->|token de la app| MADRE[(Madre<br/>guarda los tokens)]
     API -->|consultas y cambios| ML[Mercado Libre]
-    API -->|eliminación en lote| REDIS[(Redis<br/>cola BullMQ)]
+    API -->|eliminación y cambios en lote| REDIS[(Redis<br/>colas BullMQ)]
 ```
 
 Cada pedido pasa por los mismos pasos: se valida la clave interna, se obtiene un token vigente de Mercado Libre desde Madre (renovándolo si le faltan menos de 5 minutos), se consulta Mercado Libre y se traduce la respuesta. Si Mercado Libre limita por tasa, el servicio responde `429` con el tiempo de espera, en lugar de inventar un resultado.
@@ -49,7 +49,7 @@ Además de los endpoints, el servicio publica tres herramientas:
 |---|---|---|
 | Documentación | `/docs` | Esta documentación, navegable y con buscador. |
 | Swagger | `/api/docs` | Probar los endpoints desde el navegador. |
-| Bull Board | `/admin/queues` | Ver el avance de las eliminaciones en lote. |
+| Bull Board | `/admin/queues` | Ver el avance de las eliminaciones y los cambios en lote. |
 
 ## Autenticación
 

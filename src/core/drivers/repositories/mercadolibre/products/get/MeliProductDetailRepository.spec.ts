@@ -144,3 +144,72 @@ describe('MeliProductDetailRepository.getProductsDetail', () => {
     ).rejects.toThrow(BadGatewayException);
   });
 });
+
+describe('MeliProductDetailRepository.updateProduct', () => {
+  it('sends the fields in a single PUT, mapping availableQuantity', async () => {
+    const http = {
+      putWithMeta: respond(() => ({
+        status: 200,
+        data: {
+          id: 'MLA1',
+          price: 200,
+          status: 'paused',
+          available_quantity: 0,
+          sub_status: ['out_of_stock'],
+          last_updated: '2026-12-11T10:00:00.000Z',
+        },
+      })),
+      get: jest.fn(),
+    };
+    const repo = createRepository(http);
+
+    const result = await repo.updateProduct(
+      'MLA1',
+      { price: 200, status: 'paused', availableQuantity: 0 },
+      'promotions-engine-api',
+    );
+
+    expect(http.get).not.toHaveBeenCalled();
+    expect(http.putWithMeta).toHaveBeenCalledWith(
+      '/items/MLA1',
+      { price: 200, status: 'paused', available_quantity: 0 },
+      { appKey: 'promotions-engine-api' },
+    );
+    expect(result).toEqual({
+      id: 'MLA1',
+      appKey: 'promotions-engine-api',
+      price: 200,
+      status: 'paused',
+      availableQuantity: 0,
+      originalPrice: null,
+      subStatus: ['out_of_stock'],
+      lastUpdated: '2026-12-11T10:00:00.000Z',
+    });
+  });
+
+  it('returns null for a missing item and a 502 with meliStatus when ML rejects it', async () => {
+    const notFound = createRepository({
+      putWithMeta: respond(() => ({ status: 404, data: null })),
+    });
+    await expect(notFound.updateProduct('MLA1', { price: 1 })).resolves.toBe(
+      null,
+    );
+
+    const rejected = createRepository({
+      putWithMeta: respond(() => ({
+        status: 400,
+        data: { message: 'item.price.invalid' },
+      })),
+    });
+    const error: unknown = await rejected
+      .updateProduct('MLA1', { price: 1 })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(BadGatewayException);
+    expect((error as BadGatewayException).getResponse()).toMatchObject({
+      operation: 'update',
+      meliStatus: 400,
+      meliResponse: { message: 'item.price.invalid' },
+    });
+  });
+});

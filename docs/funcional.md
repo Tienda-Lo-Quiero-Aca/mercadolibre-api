@@ -90,6 +90,15 @@ Actualiza el precio de una publicación y devuelve el precio anterior y el nuevo
 
 Antes de cambiarlo, el servicio confirma que la publicación existe; si no, no hace nada. Si Mercado Libre rechaza el cambio, devuelve el motivo tal como lo dio Mercado Libre.
 
+### Cambios en lote: precio, estado y stock
+
+Para cambiar muchas publicaciones (por ejemplo, los precios premium que calcula update-catalog-meli) se envía la lista con lo que cambia en cada una: precio, estado (activa, pausada o finalizada) y stock. El servicio responde enseguida y los aplica **en segundo plano**:
+
+- **Queda el último valor.** Si el mismo precio de la misma publicación se pide dos veces antes de aplicarse, solo se escribe el más nuevo. Nunca se pisa un precio nuevo con uno viejo que llegó antes.
+- **Respeta el límite de Mercado Libre.** Hace como máximo un número fijo de cambios por segundo por cada aplicación (`appKey`). Si Mercado Libre igual corta, espera lo que indica y sigue, sin dar por fallado el cambio.
+- Lo que falla por una causa pasajera se reintenta hasta **5 veces**; lo que Mercado Libre rechaza (precio inválido, sin permiso, publicación inexistente) no.
+- El avance se ve en Bull Board (`/admin/queues`).
+
 ---
 
 ## Eliminar publicaciones
