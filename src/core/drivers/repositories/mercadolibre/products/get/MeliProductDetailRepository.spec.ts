@@ -212,4 +212,46 @@ describe('MeliProductDetailRepository.updateProduct', () => {
       meliResponse: { message: 'item.price.invalid' },
     });
   });
+
+  describe('includeDescription', () => {
+    const isDescription = (path: string) => path.endsWith('/description');
+    const buildHttp = () => ({
+      get: respond((path: string) => {
+        if (isMultiGet(path)) {
+          return multiGetIds(path).map((id) => ({ code: 200, body: item(id) }));
+        }
+        if (isDescription(path)) {
+          return { plain_text: `Descripcion de ${path.split('/')[2]}` };
+        }
+        return null;
+      }),
+      getWithMeta: jest.fn(),
+    });
+    const descriptionCalls = (http: { get: jest.Mock }) =>
+      http.get.mock.calls.filter(([path]) => isDescription(path as string))
+        .length;
+
+    it('por defecto pide la descripcion de cada item', async () => {
+      const http = buildHttp();
+      const repo = createRepository(http);
+
+      const result = await repo.getProductsDetail(['MLA1', 'MLA2']);
+
+      expect(descriptionCalls(http)).toBe(2);
+      expect(result[0].description).toBe('Descripcion de MLA1');
+    });
+
+    it('con includeDescription false no la pide y el campo no viene', async () => {
+      const http = buildHttp();
+      const repo = createRepository(http);
+
+      const result = await repo.getProductsDetail(['MLA1', 'MLA2'], {
+        includeDescription: false,
+      });
+
+      expect(descriptionCalls(http)).toBe(0);
+      expect(result.map((product) => product.id)).toEqual(['MLA1', 'MLA2']);
+      expect(result[0].description).toBeUndefined();
+    });
+  });
 });

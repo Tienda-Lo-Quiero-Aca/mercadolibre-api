@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import type { IMeliProductDetailRepository } from 'src/core/adapters/repositories/mercadolibre/products/get/IMeliProductDetailRepository';
 import type {
   DeleteMeliProductResult,
+  GetProductsDetailOptions,
   MeliProductUpdateFields,
   UpdateMeliProductPriceResult,
   UpdateMeliProductResult,
@@ -32,12 +33,15 @@ export class GetMeliProductDetailService {
     return product;
   }
 
-  async getBulk(itemIds: string[]): Promise<MeliProductDetail[]> {
+  async getBulk(
+    itemIds: string[],
+    options?: GetProductsDetailOptions,
+  ): Promise<MeliProductDetail[]> {
     if (!Array.isArray(itemIds) || itemIds.length === 0) {
       throw new BadRequestException('At least one itemId is required');
     }
 
-    return this.meliProductDetailRepository.getProductsDetail(itemIds);
+    return this.meliProductDetailRepository.getProductsDetail(itemIds, options);
   }
 
   async deleteProduct(

@@ -41,9 +41,21 @@ export interface UpdateMeliProductResult {
   lastUpdated: string | null;
 }
 
+export type GetProductsDetailOptions = {
+  /**
+   * Pedir la descripcion de cada item. Son una llamada extra a Mercado Libre
+   * por item (20 de las ~21 de un lote), asi que quien ya la tiene guardada
+   * puede saltearla. Por defecto true.
+   */
+  includeDescription?: boolean;
+};
+
 export interface IMeliProductDetailRepository {
   getProductDetail(itemId: string): Promise<MeliProductDetail | null>;
-  getProductsDetail(itemIds: string[]): Promise<MeliProductDetail[]>;
+  getProductsDetail(
+    itemIds: string[],
+    options?: GetProductsDetailOptions,
+  ): Promise<MeliProductDetail[]>;
   deleteProduct(
     itemId: string,
     appKey?: string,
