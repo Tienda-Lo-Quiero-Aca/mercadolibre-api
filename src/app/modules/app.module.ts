@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { MeliRateLimitFilter } from '../filters/MeliRateLimitFilter';
-import { HealthController } from '../controllers/health/Health.controller';
+import { StatusController } from '../controllers/status/Status.controller';
 import { InternalApiKeyGuard } from '../guards/InternalApiKeyGuard';
 import { MeliHttpModule } from './http/meli-http.module';
 import { GetProductsModule } from './products/get/GetProducts.Module';
@@ -36,8 +36,8 @@ import { MeliProductUpdateQueueModule } from '../infra/queues/meli-product-updat
     // 🔐 Endpoints internos
     GetMeliTokenModule,
   ],
-  // 🩺 Público: estado y configuración en uso, sin secretos
-  controllers: [HealthController],
+  // 🩺 Configuración en uso, sin secretos (con x-internal-api-key)
+  controllers: [StatusController],
   providers: [
     // 🔐 Todos los endpoints requieren x-internal-api-key
     { provide: APP_GUARD, useClass: InternalApiKeyGuard },

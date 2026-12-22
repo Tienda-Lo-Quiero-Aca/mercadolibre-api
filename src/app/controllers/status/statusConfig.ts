@@ -28,15 +28,16 @@ const tryRead = <T>(read: () => T): T | { error: string } => {
 };
 
 /**
- * Configuración que la app está usando, para mirarla rápido en /health.
+ * Configuración que la app está usando, para mirarla rápido en /status.
  *
  * Cada valor sale de la misma función o constante que usa el código (con sus
  * defaults), no de releer la variable de entorno por su cuenta.
  *
- * /health es público: nada de secretos. De claves y credenciales solo se dice
+ * /status pide x-internal-api-key, pero igual nada de secretos: de claves y
+ * credenciales solo se dice
  * si están cargadas, y de Redis no se muestra nada.
  */
-export const buildHealthConfig = () => {
+export const buildStatusConfig = () => {
   const updates = readMeliProductUpdateWorkerSettings();
 
   return {

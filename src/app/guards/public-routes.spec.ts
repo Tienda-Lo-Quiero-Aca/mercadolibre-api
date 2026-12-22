@@ -3,7 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { MeliCategoriesController } from 'src/app/controllers/categories/MeliCategories.Controller';
-import { HealthController } from 'src/app/controllers/health/Health.controller';
+import { StatusController } from 'src/app/controllers/status/Status.controller';
 import { GetProductsDetailController } from 'src/app/controllers/products/get/GetProductsDetail.Controller';
 import { GetCategoriesTreeService } from 'src/app/services/categories/GetCategoriesTreeService';
 import { GetMeliProductDetailService } from 'src/app/services/products/get/GetMeliProductDetailService';
@@ -19,7 +19,7 @@ describe('Public routes vs protected routes', () => {
       controllers: [
         MeliCategoriesController,
         GetProductsDetailController,
-        HealthController,
+        StatusController,
       ],
       providers: [
         { provide: APP_GUARD, useClass: InternalApiKeyGuard },
@@ -61,9 +61,11 @@ describe('Public routes vs protected routes', () => {
       .expect(200);
   });
 
-  it('serves /health without a key (status and config in use, no secrets)', async () => {
+  it('protects /status (config in use, no secrets)', async () => {
+    await request(app.getHttpServer()).get('/status').expect(401);
     const response = await request(app.getHttpServer())
-      .get('/health')
+      .get('/status')
+      .set('x-internal-api-key', 'secret-key')
       .expect(200);
     expect(response.body).toMatchObject({ status: 'ok' });
     expect(JSON.stringify(response.body)).not.toContain('secret-key');

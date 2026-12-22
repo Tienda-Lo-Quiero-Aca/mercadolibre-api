@@ -1,4 +1,4 @@
-import { buildHealthConfig } from './healthConfig';
+import { buildStatusConfig } from './statusConfig';
 
 const ENV_KEYS = [
   'MELI_PRODUCT_UPDATE_CONCURRENCY',
@@ -13,7 +13,7 @@ const ENV_KEYS = [
   'INTERNAL_API_KEY',
 ];
 
-describe('buildHealthConfig', () => {
+describe('buildStatusConfig', () => {
   const saved: Record<string, string | undefined> = {};
 
   beforeEach(() => {
@@ -31,7 +31,7 @@ describe('buildHealthConfig', () => {
   });
 
   it('sin variables muestra los defaults que usa el worker', () => {
-    const config = buildHealthConfig();
+    const config = buildStatusConfig();
 
     expect(config.productUpdates).toEqual({
       appKeys: ['default', 'promotions-engine-api'],
@@ -50,7 +50,7 @@ describe('buildHealthConfig', () => {
     process.env.MELI_PRODUCT_UPDATE_RATE_LIMIT_MAX = 'abc';
     process.env.MELI_PRODUCT_UPDATE_CONCURRENCY = '3';
 
-    expect(buildHealthConfig().productUpdates).toMatchObject({
+    expect(buildStatusConfig().productUpdates).toMatchObject({
       concurrency: 3,
       rateLimit: { max: 10 },
     });
@@ -63,7 +63,7 @@ describe('buildHealthConfig', () => {
     process.env.MELI_PROMOTIONS_ENGINE_API_SELLER_ID = '1757836744';
     process.env.INTERNAL_API_KEY = 'internal-secret';
 
-    const config = buildHealthConfig();
+    const config = buildStatusConfig();
 
     expect(config.apps).toEqual({
       default: { sellerId: '1757836744', credentialsConfigured: true },
