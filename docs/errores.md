@@ -211,14 +211,13 @@ Comprobados con consultas directas a Mercado Libre en noviembre de 2026:
 | Límite | Qué pasa si se supera | Cómo lo maneja el servicio |
 |---|---|---|
 | **Visitas: 1 publicación por consulta** | `400 maximum amount of items to query is 1` | Consulta de a una, tres en paralelo. |
-| **Detalle de publicaciones: 20 por consulta** | `403 Resource deprecated - client no longer allowed to consume this resource` | Agrupa de a 20. |
-| **Detalle de publicaciones: rechazos al azar** | `403 Resource deprecated` en alrededor de 1 de cada 4 consultas en lote, aunque sean pocas publicaciones (incluso una sola). El mismo lote, repetido, a veces pasa y a veces no. La consulta de a una publicación (`/items/{id}`) no falla. | Reintenta el lote hasta 3 veces y, si sigue rechazado, consulta de a una. |
+| **Detalle de publicaciones: la consulta en lote (`/items?ids=`) está dada de baja** | Desde noviembre de 2026 respondía `403 Resource deprecated` al azar; desde el 22/12/2026 responde `410` siempre. La consulta de a una publicación (`/items/{id}`) funciona. | Consulta de a una, 10 en paralelo. |
 | **Coma entre números de publicación** | Con la coma tal cual, Mercado Libre responde `403 Resource deprecated`; codificada (`%2C`) funciona. | Siempre la codifica. |
 | **Consultas por minuto** | `429 Too many requests` | Responde `429` con `Retry-After`. |
 
 Dos aclaraciones:
 
-- El mensaje **`Resource deprecated`** aparece por tres motivos: más de 20 publicaciones, la coma sin codificar, y rechazos al azar de la consulta en lote. Los dos primeros los evita el servicio; el tercero se comprobó en noviembre de 2026 (los consumidores lo venían viendo desde hacía meses) y puede ser que Mercado Libre esté retirando la consulta en lote para esta aplicación. Si los rechazos aumentan, el servicio igual responde bien, consultando de a una, pero hace más llamadas.
+- El mensaje **`Resource deprecated`** es de la consulta de varias publicaciones juntas (`/items?ids=`). Entre noviembre y diciembre de 2026 Mercado Libre la rechazaba al azar, y desde el 22/12/2026 la rechaza siempre, con `410`. El servicio ya no la usa.
 - **No hay un número oficial de consultas por minuto.** catalog-sync-api midió unas 300 por minuto en visitas antes de que Mercado Libre empiece a rechazar. Es una estimación, no un límite publicado.
 
 ---

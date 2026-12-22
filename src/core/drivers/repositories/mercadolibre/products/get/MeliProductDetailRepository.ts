@@ -105,18 +105,20 @@ type MeliDescriptionResponse = {
   };
 };
 
-type MeliMultiGetItemResponse = {
-  code?: number;
-  body?: MeliItemResponse;
-};
-
 const DELETE_MAX_ATTEMPTS = 3;
-// Mercado Libre acepta como máximo 20 ids por multiget en /items?ids=
-const MULTIGET_MAX_IDS = 20;
-const MULTIGET_MAX_ATTEMPTS = 3;
-const MULTIGET_RETRY_DELAY_MS = 200;
-// Consultas de a un id en paralelo, cuando el multiget no responde
-const SINGLE_GET_CONCURRENCY = 3;
+/**
+ * Publicaciones que se piden a la vez, de a una por llamada.
+ *
+ * El multiget (/items?ids=, 20 por llamada) ya no se usa: desde noviembre de
+ * 2026 Mercado Libre lo rechazaba al azar con 403 "Resource deprecated", y el
+ * 22/12/2026 empezo a responder 410 a todas las llamadas. Ese 410 hacia fallar
+ * cada lote de /meli/products/bulk y freno el webhook de catalog-sync-api.
+ * Con 10 en paralelo un lote de 20 son dos tandas de llamadas.
+ */
+const ITEM_GET_CONCURRENCY = Math.max(
+  1,
+  Number(process.env.MELI_ITEM_GET_CONCURRENCY ?? 10) || 10,
+);
 const DESCRIPTION_CONCURRENCY = 5;
 
 const chunk = <T>(values: T[], size: number): T[][] => {
@@ -180,24 +182,9 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
     }
 
     const items = new Map<string, MeliItemResponse>();
-    // Ids que el multiget no resolvió: se consultan de a uno
-    const pending: string[] = [];
-
-    for (const idsChunk of chunk(normalizedIds, MULTIGET_MAX_IDS)) {
-      const response = await this.multiGet(idsChunk);
-
-      for (const entry of response ?? []) {
-        if (entry.code === 200 && entry.body?.id) {
-          items.set(entry.body.id, entry.body);
-        }
-      }
-
-      pending.push(...idsChunk.filter((itemId) => !items.has(itemId)));
-    }
-
     // De a uno se distingue "no existe" (404) de "ML no respondió"
     const unresolved: string[] = [];
-    for (const idsChunk of chunk(pending, SINGLE_GET_CONCURRENCY)) {
+    for (const idsChunk of chunk(normalizedIds, ITEM_GET_CONCURRENCY)) {
       const responses = await Promise.all(
         idsChunk.map(
           async (itemId) =>
@@ -260,34 +247,6 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
         descriptionMap.get(itemId) ?? null,
       ),
     );
-  }
-
-  /**
-   * Mercado Libre rechaza el multiget al azar con 403 "Resource deprecated"
-   * (en noviembre de 2026, ~1 de cada 4 llamadas). Se reintenta; si sigue
-   * rechazado devuelve null y esos ids se consultan de a uno.
-   */
-  private async multiGet(
-    itemIds: string[],
-  ): Promise<MeliMultiGetItemResponse[] | null> {
-    for (let attempt = 1; attempt <= MULTIGET_MAX_ATTEMPTS; attempt++) {
-      const response = await this.httpClient.get<
-        MeliMultiGetItemResponse[] | null
-      >(`/items?ids=${encodeURIComponent(itemIds.join(','))}`);
-
-      if (Array.isArray(response)) {
-        return response;
-      }
-
-      if (attempt < MULTIGET_MAX_ATTEMPTS) {
-        await this.sleep(MULTIGET_RETRY_DELAY_MS * attempt);
-      }
-    }
-
-    this.logger.warn(
-      `Mercado Libre multiget rejected ${MULTIGET_MAX_ATTEMPTS} times; fetching ${itemIds.length} items one by one`,
-    );
-    return null;
   }
 
   async deleteProduct(

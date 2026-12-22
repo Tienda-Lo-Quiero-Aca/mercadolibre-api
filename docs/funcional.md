@@ -70,7 +70,7 @@ Mercado Libre no deja recorrer más de 1.000 resultados por posición (página 1
 
 Para cada publicación devuelve título, precio, moneda, stock disponible, cantidad vendida, estado, condición (nueva o usada), tipo de publicación, enlace, fotos, SKU del vendedor, marca, garantía, si tiene envío gratis, la salud de la publicación según Mercado Libre y la descripción en texto plano.
 
-Se puede pedir de a una o hasta muchas juntas. En el pedido en lote, el servicio agrupa las consultas de a 20, que es lo máximo que Mercado Libre acepta, y descarta los números repetidos. Las publicaciones que Mercado Libre no devuelve, por ejemplo porque no existen, se omiten del resultado.
+Se puede pedir de a una o hasta muchas juntas. En el pedido en lote, el servicio consulta cada publicación por separado, varias a la vez, y descarta los números repetidos. Las publicaciones que Mercado Libre no devuelve, por ejemplo porque no existen, se omiten del resultado.
 
 ### La descripción
 
