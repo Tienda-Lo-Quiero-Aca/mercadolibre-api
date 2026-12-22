@@ -204,13 +204,13 @@ grep -c "429" ~/.pm2/logs/mercadolibre-api-error.log
 
 ### Aparece "Resource deprecated" en el log
 
-No es un endpoint dado de baja: es la respuesta de Mercado Libre al pedir más de 20 publicaciones juntas o con la coma sin codificar. Para ver de dónde vienen:
+Es la consulta de varias publicaciones juntas (`/items?ids=`), que Mercado Libre dio de baja: desde el 22/12/2026 responde `410`. Para ver de dónde vienen:
 
 ```bash
 grep -h "Resource deprecated" ~/.pm2/logs/mercadolibre-api-*.log | grep -o "GET [^ ]*" | cut -d'?' -f1 | sort | uniq -c
 ```
 
-Con el código actual no debería aparecer. Si aparece, algo está armando la consulta sin agrupar de a 20.
+Con el código actual no debería aparecer: el detalle de publicaciones se pide de a una.
 
 ### Las eliminaciones en lote no avanzan
 

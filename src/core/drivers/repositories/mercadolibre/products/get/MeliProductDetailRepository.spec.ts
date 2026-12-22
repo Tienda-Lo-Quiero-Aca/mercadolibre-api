@@ -5,72 +5,22 @@ const item = (id: string) => ({ id, title: `Item ${id}` });
 // Mock asíncrono como el cliente HTTP real
 const respond = <A extends unknown[], R>(fn: (...args: A) => R) =>
   jest.fn((...args: A) => Promise.resolve(fn(...args)));
-const isMultiGet = (path: string) => path.startsWith('/items?ids=');
-const multiGetIds = (path: string) =>
-  decodeURIComponent(path.split('ids=')[1]).split(',');
 
 const createRepository = (http: Record<string, jest.Mock>) => {
   const repo = new MeliProductDetailRepository(http as never);
-  // Los reintentos del multiget no esperan en los tests
+  // Los reintentos de los PUT no esperan en los tests
   jest.spyOn(repo as never, 'sleep').mockResolvedValue(undefined as never);
   return repo;
 };
 
 describe('MeliProductDetailRepository.getProductsDetail', () => {
-  it('returns every item from the multiget, in the requested order', async () => {
-    const http = {
-      get: respond((path: string) => {
-        if (isMultiGet(path)) {
-          return multiGetIds(path)
-            .reverse()
-            .map((id) => ({ code: 200, body: item(id) }));
-        }
-        return null;
-      }),
-      getWithMeta: jest.fn(),
-    };
-    const repo = createRepository(http);
-
-    const result = await repo.getProductsDetail(['MLA1', 'MLA2', 'MLA3']);
-
-    expect(result.map((product) => product.id)).toEqual([
-      'MLA1',
-      'MLA2',
-      'MLA3',
-    ]);
-    expect(http.getWithMeta).not.toHaveBeenCalled();
+  const found = (path: string) => ({
+    status: 200,
+    data: item(decodeURIComponent(path.replace('/items/', ''))),
   });
 
-  it('retries a multiget that Mercado Libre rejected (403 Resource deprecated)', async () => {
-    let multiGetCalls = 0;
-    const http = {
-      get: respond((path: string) => {
-        if (!isMultiGet(path)) return null;
-        multiGetCalls++;
-        // El handler convierte el 403 en null
-        return multiGetCalls < 3
-          ? null
-          : multiGetIds(path).map((id) => ({ code: 200, body: item(id) }));
-      }),
-      getWithMeta: jest.fn(),
-    };
-    const repo = createRepository(http);
-
-    const result = await repo.getProductsDetail(['MLA1', 'MLA2']);
-
-    expect(multiGetCalls).toBe(3);
-    expect(result).toHaveLength(2);
-    expect(http.getWithMeta).not.toHaveBeenCalled();
-  });
-
-  it('fetches the items one by one when the multiget keeps being rejected', async () => {
-    const http = {
-      get: respond(() => null),
-      getWithMeta: respond((path: string) => ({
-        status: 200,
-        data: item(path.replace('/items/', '')),
-      })),
-    };
+  it('pide cada publicacion de a una y devuelve el orden pedido, sin multiget', async () => {
+    const http = { get: jest.fn(), getWithMeta: respond(found) };
     const repo = createRepository(http);
 
     const result = await repo.getProductsDetail(['MLA1', 'MLA2', 'MLA3']);
@@ -81,31 +31,51 @@ describe('MeliProductDetailRepository.getProductsDetail', () => {
       'MLA3',
     ]);
     expect(http.getWithMeta).toHaveBeenCalledTimes(3);
+    const paths = [
+      ...(http.get.mock.calls as [string][]),
+      ...(http.getWithMeta.mock.calls as [string][]),
+    ].map(([path]) => path);
+    expect(paths.some((path) => path.startsWith('/items?ids='))).toBe(false);
   });
 
-  it('omits an item only when Mercado Libre confirms it does not exist (404)', async () => {
+  it('pide varias a la vez, pero no mas de 10', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
     const http = {
-      get: respond((path: string) =>
-        isMultiGet(path)
-          ? [
-              { code: 200, body: item('MLA1') },
-              { code: 404, body: { message: 'not found' } },
-            ]
-          : null,
+      get: jest.fn(),
+      getWithMeta: jest.fn(async (path: string) => {
+        maxInFlight = Math.max(maxInFlight, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return found(path);
+      }),
+    };
+    const repo = createRepository(http);
+    const ids = Array.from({ length: 20 }, (_, i) => `MLA${i + 1}`);
+
+    const result = await repo.getProductsDetail(ids);
+
+    expect(result).toHaveLength(20);
+    expect(maxInFlight).toBe(10);
+  });
+
+  it('omite una publicacion solo cuando Mercado Libre confirma que no existe (404)', async () => {
+    const http = {
+      get: jest.fn(),
+      getWithMeta: respond((path: string) =>
+        path.endsWith('MLA404') ? { status: 404, data: null } : found(path),
       ),
-      getWithMeta: respond(() => ({ status: 404, data: null })),
     };
     const repo = createRepository(http);
 
     const result = await repo.getProductsDetail(['MLA1', 'MLA404']);
 
     expect(result.map((product) => product.id)).toEqual(['MLA1']);
-    expect(http.getWithMeta).toHaveBeenCalledWith('/items/MLA404');
   });
 
-  it('returns [] only when Mercado Libre confirms none of the items exist', async () => {
+  it('devuelve [] solo cuando Mercado Libre confirma que ninguna existe', async () => {
     const http = {
-      get: respond(() => null),
+      get: jest.fn(),
       getWithMeta: respond(() => ({ status: 404, data: null })),
     };
     const repo = createRepository(http);
@@ -113,30 +83,30 @@ describe('MeliProductDetailRepository.getProductsDetail', () => {
     expect(await repo.getProductsDetail(['MLA1', 'MLA2'])).toEqual([]);
   });
 
-  it('fails with 502 and the unresolved ids instead of answering a partial list', async () => {
-    const http = {
-      get: respond((path: string) =>
-        isMultiGet(path) ? [{ code: 200, body: item('MLA1') }] : null,
-      ),
-      getWithMeta: respond(() => ({ status: 403, data: null })),
-    };
-    const repo = createRepository(http);
+  it.each([403, 410])(
+    'falla con 502 y los ids sin resolver ante un %i, en vez de una lista parcial',
+    async (status) => {
+      const http = {
+        get: jest.fn(),
+        getWithMeta: respond((path: string) =>
+          path.endsWith('MLA2') ? { status, data: null } : found(path),
+        ),
+      };
+      const repo = createRepository(http);
 
-    const error = await repo
-      .getProductsDetail(['MLA1', 'MLA2'])
-      .catch((caught: unknown) => caught);
+      const error = await repo
+        .getProductsDetail(['MLA1', 'MLA2'])
+        .catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(BadGatewayException);
-    expect((error as BadGatewayException).getResponse()).toMatchObject({
-      unresolvedIds: ['MLA2'],
-    });
-  });
+      expect(error).toBeInstanceOf(BadGatewayException);
+      expect((error as BadGatewayException).getResponse()).toMatchObject({
+        unresolvedIds: ['MLA2'],
+      });
+    },
+  );
 
-  it('fails with 502 when Mercado Libre does not answer anything at all', async () => {
-    const http = {
-      get: respond(() => null),
-      getWithMeta: respond(() => null),
-    };
+  it('falla con 502 cuando Mercado Libre no responde nada', async () => {
+    const http = { get: jest.fn(), getWithMeta: respond(() => null) };
     const repo = createRepository(http);
 
     await expect(
@@ -216,16 +186,15 @@ describe('MeliProductDetailRepository.updateProduct', () => {
   describe('includeDescription', () => {
     const isDescription = (path: string) => path.endsWith('/description');
     const buildHttp = () => ({
-      get: respond((path: string) => {
-        if (isMultiGet(path)) {
-          return multiGetIds(path).map((id) => ({ code: 200, body: item(id) }));
-        }
-        if (isDescription(path)) {
-          return { plain_text: `Descripcion de ${path.split('/')[2]}` };
-        }
-        return null;
-      }),
-      getWithMeta: jest.fn(),
+      get: respond((path: string) =>
+        isDescription(path)
+          ? { plain_text: `Descripcion de ${path.split('/')[2]}` }
+          : null,
+      ),
+      getWithMeta: respond((path: string) => ({
+        status: 200,
+        data: item(path.replace('/items/', '')),
+      })),
     });
     const descriptionCalls = (http: { get: jest.Mock }) =>
       http.get.mock.calls.filter(([path]) => isDescription(path as string))

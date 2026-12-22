@@ -261,6 +261,7 @@ Para sumar una página: crear el `.md` en `docs/`, agregarlo a `DOCS_PAGES` y en
 | Variable | Por defecto | Descripción |
 |---|---|---|
 | `MELI_PRODUCT_UPDATE_CONCURRENCY` | `5` | Jobs en paralelo por cola (por `appKey`). |
+| `MELI_ITEM_GET_CONCURRENCY` | `10` | Publicaciones que se consultan a la vez en cada pedido de detalle en lote. |
 | `MELI_PRODUCT_UPDATE_RATE_LIMIT_MAX` | `10` | Jobs como máximo por ventana, por `appKey`, compartido entre réplicas. Dejar margen para las llamadas que no pasan por la cola. |
 | `MELI_PRODUCT_UPDATE_RATE_LIMIT_DURATION_MS` | `1000` | Largo de la ventana. |
 

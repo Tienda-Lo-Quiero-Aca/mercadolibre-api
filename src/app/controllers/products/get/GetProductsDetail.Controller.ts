@@ -204,11 +204,11 @@ export class GetProductsDetailController {
   @ApiOperation({
     summary: 'Obtener detalle de múltiples productos',
     description: `
-Devuelve el mismo formato del detalle individual para múltiples items, en el orden pedido, usando multiget de Mercado Libre y el token default.
+Devuelve el mismo formato del detalle individual para múltiples items, en el orden pedido, con el token default.
 
 **Un 200 significa que se consultaron todos los ids.** Un id falta en el array solo si Mercado Libre confirmó que no existe (404), así que \`[]\` es "ninguno existe", nunca "ML no respondió".
 
-Mercado Libre rechaza el multiget al azar con 403 "Resource deprecated": el proxy reintenta el lote y, si sigue rechazado, consulta los ids de a uno.
+Los ids se consultan de a uno, varios en paralelo: Mercado Libre dio de baja el multiget (responde 410 desde el 22/12/2026).
 
 Con \`includeDescription=false\` no se pide la descripción: es una llamada extra a Mercado Libre por item. El campo \`description\` no viene, igual que cuando el item no tiene descripción, así que quien lo usa tiene que saber que la salteó.
 `,

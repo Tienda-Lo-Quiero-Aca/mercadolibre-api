@@ -138,7 +138,7 @@ Devuelve un array con el mismo formato que el detalle individual, en el orden pe
 
 **Un `200` significa que se consultaron todas.** Una publicación falta en el array solo si Mercado Libre confirmó que no existe (`404`). Por eso `[]` quiere decir "ninguna existe", nunca "Mercado Libre no respondió".
 
-Internamente consulta de a 20 publicaciones. Si Mercado Libre rechaza el lote (ver [`Resource deprecated`](errores.md#límites-de-mercado-libre)), lo reintenta hasta 3 veces y, si sigue rechazado, consulta esas publicaciones de a una, tres en paralelo. Las descripciones se traen de a 5 en paralelo.
+Internamente consulta las publicaciones de a una, 10 en paralelo (`MELI_ITEM_GET_CONCURRENCY`). Ya no usa la consulta de 20 juntas: Mercado Libre la dio de baja (ver [límites](errores.md#límites-de-mercado-libre)). Las descripciones se traen de a 5 en paralelo.
 
 ```bash
 curl -s "$MELI_API_URL/meli/products/bulk?ids=MLA1538120729,MLA1424202023" \
