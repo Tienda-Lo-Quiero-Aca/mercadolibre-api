@@ -15,15 +15,11 @@ import {
 } from './meli-product-update.queue';
 import { MeliProductUpdateProcessor } from './meli-product-update.processor';
 import { MeliProductUpdateQueueService } from './meli-product-update-queue.service';
+import { readMeliProductUpdateWorkerSettings } from './meli-product-update-settings';
 import {
   MELI_PRODUCT_UPDATE_SUMMARY_INTERVAL_MS,
   MeliProductUpdateSummary,
 } from './meli-product-update-summary';
-
-const readPositiveInt = (name: string, defaultValue: number): number => {
-  const value = Number(process.env[name]);
-  return Number.isInteger(value) && value > 0 ? value : defaultValue;
-};
 
 @Injectable()
 export class MeliProductUpdateWorkerService
@@ -48,15 +44,8 @@ export class MeliProductUpdateWorkerService
       this.queueService.getState(),
       this.productDetailService,
     );
-    const concurrency = readPositiveInt('MELI_PRODUCT_UPDATE_CONCURRENCY', 5);
     // Límite por appKey, global entre réplicas: BullMQ lo lleva en Redis
-    const limiter = {
-      max: readPositiveInt('MELI_PRODUCT_UPDATE_RATE_LIMIT_MAX', 10),
-      duration: readPositiveInt(
-        'MELI_PRODUCT_UPDATE_RATE_LIMIT_DURATION_MS',
-        1000,
-      ),
-    };
+    const { concurrency, limiter } = readMeliProductUpdateWorkerSettings();
 
     for (const appKey of MELI_PRODUCT_UPDATE_APP_KEYS) {
       const worker = new Worker<
