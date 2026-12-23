@@ -21,6 +21,7 @@ import {
 import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/get/MeliProductDescription';
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
 import { MeliListingPrice } from 'src/core/entitis/mercadolibre/products/get/MeliListingPrice';
+import { MeliSalePrice } from 'src/core/entitis/mercadolibre/products/get/MeliSalePrice';
 
 type MeliItemAttribute = {
   id?: string;
@@ -90,6 +91,18 @@ type MeliItemResponse = {
   warnings?: unknown[] | null;
   item_relations?: unknown[] | null;
   deal_ids?: string[] | null;
+};
+
+type MeliSalePriceResponse = {
+  amount?: number | null;
+  regular_amount?: number | null;
+  currency_id?: string | null;
+  reference_date?: string | null;
+  metadata?: {
+    promotion_id?: string | null;
+    promotion_type?: string | null;
+    campaign_id?: string | null;
+  } | null;
 };
 
 type MeliDescriptionResponse = {
@@ -181,45 +194,11 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
       return [];
     }
 
-    const items = new Map<string, MeliItemResponse>();
-    // De a uno se distingue "no existe" (404) de "ML no respondió"
-    const unresolved: string[] = [];
-    for (const idsChunk of chunk(normalizedIds, ITEM_GET_CONCURRENCY)) {
-      const responses = await Promise.all(
-        idsChunk.map(
-          async (itemId) =>
-            [
-              itemId,
-              await this.httpClient.getWithMeta<MeliItemResponse>(
-                `/items/${encodeURIComponent(itemId)}`,
-              ),
-            ] as const,
-        ),
-      );
-
-      for (const [itemId, response] of responses) {
-        if (response?.status === 200 && response.data) {
-          items.set(itemId, response.data);
-        } else if (response?.status !== 404) {
-          unresolved.push(itemId);
-        }
-      }
-    }
-
-    // Una respuesta parcial se leería como "estos ids no existen": se falla
-    // entera para que el cliente reintente
-    if (unresolved.length > 0) {
-      this.logger.warn(
-        `Mercado Libre did not return ${unresolved.length} of ${normalizedIds.length} requested items`,
-        { unresolved },
-      );
-      throw new BadGatewayException({
-        statusCode: 502,
-        message:
-          'Mercado Libre did not return some of the requested items. Retry the request.',
-        unresolvedIds: unresolved,
-      });
-    }
+    const items = await this.getEachItem<MeliItemResponse>(
+      normalizedIds,
+      (itemId) => `/items/${encodeURIComponent(itemId)}`,
+      'items',
+    );
 
     const foundIds = normalizedIds.filter((itemId) => items.has(itemId));
 
@@ -247,6 +226,93 @@ export class MeliProductDetailRepository implements IMeliProductDetailRepository
         descriptionMap.get(itemId) ?? null,
       ),
     );
+  }
+
+  async getSalePrices(itemIds: string[]): Promise<MeliSalePrice[]> {
+    const normalizedIds = [
+      ...new Set(
+        itemIds
+          .map((itemId) => itemId.trim())
+          .filter((itemId) => itemId.length > 0),
+      ),
+    ];
+
+    if (normalizedIds.length === 0) {
+      return [];
+    }
+
+    const prices = await this.getEachItem<MeliSalePriceResponse>(
+      normalizedIds,
+      (itemId) =>
+        `/items/${encodeURIComponent(itemId)}/sale_price?context=channel_marketplace`,
+      'sale prices',
+    );
+
+    return normalizedIds
+      .filter((itemId) => prices.has(itemId))
+      .map((itemId) => {
+        const price = prices.get(itemId)!;
+        return {
+          id: itemId,
+          amount: Number(price.amount),
+          regularAmount: price.regular_amount ?? null,
+          currency: price.currency_id ?? null,
+          promotionId: price.metadata?.promotion_id ?? null,
+          promotionType: price.metadata?.promotion_type ?? null,
+          campaignId: price.metadata?.campaign_id ?? null,
+          referenceDate: price.reference_date ?? null,
+        };
+      });
+  }
+
+  /**
+   * Pide un recurso por publicacion, ITEM_GET_CONCURRENCY a la vez. Devuelve
+   * las que respondieron 200; omite las que Mercado Libre confirma que no
+   * existen (404). Cualquier otra falla hace fallar todo con 502 y los ids
+   * sin resolver: una respuesta parcial se leeria como "no existen".
+   */
+  private async getEachItem<T>(
+    itemIds: string[],
+    pathFor: (itemId: string) => string,
+    what: string,
+  ): Promise<Map<string, T>> {
+    const found = new Map<string, T>();
+    const unresolved: string[] = [];
+
+    for (const idsChunk of chunk(itemIds, ITEM_GET_CONCURRENCY)) {
+      const responses = await Promise.all(
+        idsChunk.map(
+          async (itemId) =>
+            [
+              itemId,
+              await this.httpClient.getWithMeta<T>(pathFor(itemId)),
+            ] as const,
+        ),
+      );
+
+      for (const [itemId, response] of responses) {
+        if (response?.status === 200 && response.data) {
+          found.set(itemId, response.data);
+        } else if (response?.status !== 404) {
+          unresolved.push(itemId);
+        }
+      }
+    }
+
+    if (unresolved.length > 0) {
+      this.logger.warn(
+        `Mercado Libre did not return ${what} for ${unresolved.length} of ${itemIds.length} requested items`,
+        { unresolved },
+      );
+      throw new BadGatewayException({
+        statusCode: 502,
+        message:
+          'Mercado Libre did not return some of the requested items. Retry the request.',
+        unresolvedIds: unresolved,
+      });
+    }
+
+    return found;
   }
 
   async deleteProduct(

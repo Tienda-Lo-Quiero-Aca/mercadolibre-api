@@ -159,6 +159,54 @@ curl -s "$MELI_API_URL/meli/products/bulk?ids=MLA1538120729,MLA1424202023" \
 }
 ```
 
+### Precio que paga el comprador
+
+```
+GET /meli/products/sale-prices?ids=MLA1,MLA2,...
+```
+
+| Parámetro | Tipo | Descripción |
+|---|---|---|
+| `ids` | query | Números de publicación separados por coma. Obligatorio. |
+
+Lo que paga el comprador y, si hay una promoción, el precio tachado. Sale de `/items/{id}/sale_price?context=channel_marketplace`.
+
+**El detalle de publicaciones no lo muestra.** `/items` trae el precio de lista aunque la publicación esté en una campaña de la Central de Promociones: el 23/12/2026, de 25 publicaciones participando, ninguna traía el precio de la promo ni el tachado.
+
+Mismo contrato que el [detalle de varias publicaciones](#detalle-de-varias-publicaciones): orden pedido, se omiten solo las que Mercado Libre confirma que no existen (`404`), y cualquier otra falla es un `502` con `unresolvedIds`. Consulta de a una, 10 en paralelo (`MELI_ITEM_GET_CONCURRENCY`).
+
+```bash
+curl -s "$MELI_API_URL/meli/products/sale-prices?ids=MLA1454285061,MLA4193458564" \
+  -H "x-internal-api-key: $INTERNAL_API_KEY"
+```
+
+```json
+[
+  {
+    "id": "MLA1454285061",
+    "amount": 1485900,
+    "regularAmount": 1651000,
+    "currency": "ARS",
+    "promotionId": "OFFER-MLA1454285061-11987859870",
+    "promotionType": "campaign",
+    "campaignId": "P-MLA18325002",
+    "referenceDate": "2026-12-23T15:16:40Z"
+  },
+  {
+    "id": "MLA4193458564",
+    "amount": 979999,
+    "regularAmount": null,
+    "currency": "ARS",
+    "promotionId": null,
+    "promotionType": null,
+    "campaignId": null,
+    "referenceDate": "2026-12-23T15:16:40Z"
+  }
+]
+```
+
+Sin promoción, `regularAmount`, `promotionId`, `promotionType` y `campaignId` vienen en `null` y `amount` es el precio de lista. Los errores son los mismos que en el detalle de varias publicaciones.
+
 ### Descripción
 
 ```

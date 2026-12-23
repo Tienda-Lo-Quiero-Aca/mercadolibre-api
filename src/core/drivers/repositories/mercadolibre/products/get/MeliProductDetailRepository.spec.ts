@@ -115,6 +115,111 @@ describe('MeliProductDetailRepository.getProductsDetail', () => {
   });
 });
 
+describe('MeliProductDetailRepository.getSalePrices', () => {
+  const salePrice = (path: string) => {
+    const id = path.split('/')[2];
+    return {
+      status: 200,
+      data:
+        id === 'MLA1'
+          ? {
+              amount: 1485900,
+              regular_amount: 1651000,
+              currency_id: 'ARS',
+              reference_date: '2026-12-23T15:16:40Z',
+              metadata: {
+                campaign_id: 'P-MLA18325002',
+                promotion_id: 'OFFER-MLA1-1',
+                promotion_type: 'campaign',
+              },
+            }
+          : {
+              amount: 979999,
+              regular_amount: null,
+              currency_id: 'ARS',
+              reference_date: '2026-12-23T15:16:40Z',
+              metadata: {},
+            },
+    };
+  };
+
+  it('pide sale_price del canal marketplace y mapea promo y sin promo, en el orden pedido', async () => {
+    const http = { getWithMeta: respond(salePrice) };
+    const repo = createRepository(http);
+
+    const result = await repo.getSalePrices(['MLA2', 'MLA1', 'MLA2']);
+
+    expect(http.getWithMeta).toHaveBeenCalledTimes(2);
+    expect(http.getWithMeta).toHaveBeenCalledWith(
+      '/items/MLA1/sale_price?context=channel_marketplace',
+    );
+    expect(result).toEqual([
+      {
+        id: 'MLA2',
+        amount: 979999,
+        regularAmount: null,
+        currency: 'ARS',
+        promotionId: null,
+        promotionType: null,
+        campaignId: null,
+        referenceDate: '2026-12-23T15:16:40Z',
+      },
+      {
+        id: 'MLA1',
+        amount: 1485900,
+        regularAmount: 1651000,
+        currency: 'ARS',
+        promotionId: 'OFFER-MLA1-1',
+        promotionType: 'campaign',
+        campaignId: 'P-MLA18325002',
+        referenceDate: '2026-12-23T15:16:40Z',
+      },
+    ]);
+  });
+
+  it('omite solo las que Mercado Libre confirma que no existen (404)', async () => {
+    const http = {
+      getWithMeta: respond((path: string) =>
+        path.includes('MLA404') ? { status: 404, data: null } : salePrice(path),
+      ),
+    };
+    const repo = createRepository(http);
+
+    const result = await repo.getSalePrices(['MLA1', 'MLA404']);
+
+    expect(result.map((price) => price.id)).toEqual(['MLA1']);
+  });
+
+  it.each([403, 410])(
+    'falla con 502 y los ids sin resolver ante un %i',
+    async (status) => {
+      const http = {
+        getWithMeta: respond((path: string) =>
+          path.includes('MLA2') ? { status, data: null } : salePrice(path),
+        ),
+      };
+      const repo = createRepository(http);
+
+      const error = await repo
+        .getSalePrices(['MLA1', 'MLA2'])
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(BadGatewayException);
+      expect((error as BadGatewayException).getResponse()).toMatchObject({
+        unresolvedIds: ['MLA2'],
+      });
+    },
+  );
+
+  it('sin ids no llama a Mercado Libre', async () => {
+    const http = { getWithMeta: jest.fn() };
+    const repo = createRepository(http);
+
+    expect(await repo.getSalePrices([' ', ''])).toEqual([]);
+    expect(http.getWithMeta).not.toHaveBeenCalled();
+  });
+});
+
 describe('MeliProductDetailRepository.updateProduct', () => {
   it('sends the fields in a single PUT, mapping availableQuantity', async () => {
     const http = {
