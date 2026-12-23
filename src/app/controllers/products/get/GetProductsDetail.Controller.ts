@@ -20,6 +20,7 @@ import {
   ApiSecurity,
 } from '@nestjs/swagger';
 import { InternalApiKeyGuard } from 'src/app/guards/InternalApiKeyGuard';
+import { MeliSalePrice } from 'src/core/entitis/mercadolibre/products/get/MeliSalePrice';
 import { GetMeliProductDetailService } from 'src/app/services/products/get/GetMeliProductDetailService';
 import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/get/MeliProductDescription';
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
@@ -249,6 +250,45 @@ Con \`includeDescription=false\` no se pide la descripción: es una llamada extr
     return this.getMeliProductDetail.getBulk(itemIds, {
       includeDescription: includeDescription !== 'false',
     });
+  }
+
+  @Get('sale-prices')
+  @ApiOperation({
+    summary: 'Precio que paga el comprador, para varias publicaciones',
+    description: `
+Lo que paga el comprador en Mercado Libre y, si hay una promoción, el precio tachado ("antes"), con el token default. Sale de \`/items/{id}/sale_price?context=channel_marketplace\`.
+
+**\`/items\` (y \`/meli/products/bulk\`) no lo muestra:** trae el precio de lista aunque la publicación esté en una campaña de la Central de Promociones.
+
+Mismo contrato que \`/meli/products/bulk\`: orden pedido, se omiten solo las que Mercado Libre confirma que no existen (404) y cualquier otra falla es un 502 con \`unresolvedIds\`. Se consultan de a una, varias en paralelo (\`MELI_ITEM_GET_CONCURRENCY\`).
+
+Sin promoción, \`regularAmount\`, \`promotionId\`, \`promotionType\` y \`campaignId\` vienen en null y \`amount\` es el precio de lista.
+`,
+  })
+  @ApiQuery({
+    name: 'ids',
+    required: true,
+    example: 'MLA1454285061,MLA4193458564',
+    description: 'Lista de item IDs separados por coma.',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '[{ id, amount, regularAmount, currency, promotionId, promotionType, campaignId, referenceDate }]',
+    type: Object,
+  })
+  @ApiResponse({
+    status: 502,
+    description:
+      'Mercado Libre no devolvió alguno de los ids. La respuesta trae unresolvedIds; no se devuelve una lista parcial. Reintentar.',
+  })
+  async getSalePrices(@Query('ids') ids?: string): Promise<MeliSalePrice[]> {
+    const itemIds = (ids ?? '')
+      .split(',')
+      .map((itemId) => itemId.trim())
+      .filter(Boolean);
+
+    return this.getMeliProductDetail.getSalePrices(itemIds);
   }
 
   @Get(':itemId')

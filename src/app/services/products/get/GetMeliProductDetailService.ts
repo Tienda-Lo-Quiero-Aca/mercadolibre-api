@@ -11,6 +11,7 @@ import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/g
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
 import { MeliListingPrice } from 'src/core/entitis/mercadolibre/products/get/MeliListingPrice';
 
+import { MeliSalePrice } from 'src/core/entitis/mercadolibre/products/get/MeliSalePrice';
 @Injectable()
 export class GetMeliProductDetailService {
   constructor(
@@ -42,6 +43,14 @@ export class GetMeliProductDetailService {
     }
 
     return this.meliProductDetailRepository.getProductsDetail(itemIds, options);
+  }
+
+  async getSalePrices(itemIds: string[]): Promise<MeliSalePrice[]> {
+    if (!Array.isArray(itemIds) || itemIds.length === 0) {
+      throw new BadRequestException('At least one itemId is required');
+    }
+
+    return this.meliProductDetailRepository.getSalePrices(itemIds);
   }
 
   async deleteProduct(

@@ -1,6 +1,7 @@
 import { MeliProductDetail } from 'src/core/entitis/mercadolibre/products/get/MeliProductDetail';
 import { MeliProductDescription } from 'src/core/entitis/mercadolibre/products/get/MeliProductDescription';
 import { MeliListingPrice } from 'src/core/entitis/mercadolibre/products/get/MeliListingPrice';
+import { MeliSalePrice } from 'src/core/entitis/mercadolibre/products/get/MeliSalePrice';
 
 export interface DeleteMeliProductResult {
   id: string;
@@ -56,6 +57,12 @@ export interface IMeliProductDetailRepository {
     itemIds: string[],
     options?: GetProductsDetailOptions,
   ): Promise<MeliProductDetail[]>;
+  /**
+   * Lo que paga el comprador, en el orden pedido. Omite solo las que Mercado
+   * Libre confirma que no existen (404); cualquier otra falla es un 502 con
+   * unresolvedIds, igual que getProductsDetail.
+   */
+  getSalePrices(itemIds: string[]): Promise<MeliSalePrice[]>;
   deleteProduct(
     itemId: string,
     appKey?: string,
