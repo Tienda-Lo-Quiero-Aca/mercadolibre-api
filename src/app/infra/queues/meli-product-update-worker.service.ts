@@ -15,11 +15,11 @@ import {
 } from './meli-product-update.queue';
 import { MeliProductUpdateProcessor } from './meli-product-update.processor';
 import { MeliProductUpdateQueueService } from './meli-product-update-queue.service';
-
-const readPositiveInt = (name: string, defaultValue: number): number => {
-  const value = Number(process.env[name]);
-  return Number.isInteger(value) && value > 0 ? value : defaultValue;
-};
+import { readMeliProductUpdateWorkerSettings } from './meli-product-update-settings';
+import {
+  MELI_PRODUCT_UPDATE_SUMMARY_INTERVAL_MS,
+  MeliProductUpdateSummary,
+} from './meli-product-update-summary';
 
 @Injectable()
 export class MeliProductUpdateWorkerService
@@ -30,6 +30,9 @@ export class MeliProductUpdateWorkerService
     UpdateMeliProductJobData,
     UpdateMeliProductJobResult
   >[] = [];
+  // Un log por ventana con los contadores, no uno por ítem
+  private readonly summary = new MeliProductUpdateSummary();
+  private summaryTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly productDetailService: GetMeliProductDetailService,
@@ -41,15 +44,8 @@ export class MeliProductUpdateWorkerService
       this.queueService.getState(),
       this.productDetailService,
     );
-    const concurrency = readPositiveInt('MELI_PRODUCT_UPDATE_CONCURRENCY', 5);
     // Límite por appKey, global entre réplicas: BullMQ lo lleva en Redis
-    const limiter = {
-      max: readPositiveInt('MELI_PRODUCT_UPDATE_RATE_LIMIT_MAX', 10),
-      duration: readPositiveInt(
-        'MELI_PRODUCT_UPDATE_RATE_LIMIT_DURATION_MS',
-        1000,
-      ),
-    };
+    const { concurrency, limiter } = readMeliProductUpdateWorkerSettings();
 
     for (const appKey of MELI_PRODUCT_UPDATE_APP_KEYS) {
       const worker = new Worker<
@@ -75,22 +71,28 @@ export class MeliProductUpdateWorkerService
         },
       );
 
+      // Sin log por ítem exitoso: solo suma al resumen. El detalle de cada
+      // job queda en Bull Board (los últimos completados)
       worker.on('completed', (job, result) => {
-        this.logger.log(`Updated Meli item ${job.data.itemId}`, {
-          jobId: job.id,
-          batchId: job.data.batchId,
+        this.summary.recordCompleted(
           appKey,
-          applied: result.applied,
-        });
+          job.data.batchId,
+          Object.keys(result?.applied ?? {}).length > 0,
+        );
       });
 
+      // Los fallos sí, uno por uno: son pocos y son los que hay que mirar
       worker.on('failed', (job, error) => {
         // Las pausas por 429 no pasan por acá: no son fallos
+        const final = !job || job.attemptsMade >= (job.opts.attempts ?? 1);
+        this.summary.recordFailed(appKey, job?.data.batchId, final);
         this.logger.error(`Failed to update Meli item ${job?.data.itemId}`, {
+          itemId: job?.data.itemId,
           jobId: job?.id,
           batchId: job?.data.batchId,
           appKey,
           attemptsMade: job?.attemptsMade,
+          final,
           message: error.message,
         });
       });
@@ -103,9 +105,24 @@ export class MeliProductUpdateWorkerService
 
       this.workers.push(worker);
     }
+
+    this.summaryTimer = setInterval(
+      () => this.logSummary(),
+      MELI_PRODUCT_UPDATE_SUMMARY_INTERVAL_MS,
+    );
+    this.summaryTimer.unref();
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (this.summaryTimer) clearInterval(this.summaryTimer);
     await Promise.all(this.workers.map((worker) => worker.close()));
+    // Lo que quedó de la última ventana
+    this.logSummary();
+  }
+
+  private logSummary(): void {
+    const summary = this.summary.flush();
+    if (!summary) return;
+    this.logger.log('Meli product updates summary', summary);
   }
 }

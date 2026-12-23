@@ -152,6 +152,7 @@ El worker marca como `UnrecoverableError` (no reintenta) los `4xx` definitivos, 
 | Intentos | 5, con espera exponencial desde 10 s |
 | Id del job | `<batchId>-<itemId>`; si el ítem ya tenía un job esperando, la respuesta devuelve el id de ese |
 | Retención | Completados: 7 días o 5.000. Fallidos: 14 días o 5.000. |
+| Logs | Sin log por ítem exitoso. Cada 60 s, `Meli product updates summary` con `totals` y `batches` (por `batchId`: `completed`, `applied`, `alreadyApplied`, `failed`, `retrying`; hasta 200 batches, el resto en `batchesOmitted`). Cada fallo sí deja su log, `Failed to update Meli item <id>`, con `final: true` cuando ya no quedan intentos. |
 
 **Gana el cambio más nuevo**, con dos piezas:
 
@@ -165,6 +166,8 @@ Después del `PUT`, el job borra de `pending` los campos aplicados, salvo los qu
 No se reintentan (`UnrecoverableError`) los `4xx` de Mercado Libre salvo `401`, `408`, `409` y `429`, mirando el `meliStatus` que viene dentro del `502`, ni las publicaciones inexistentes. En esos casos el valor se saca de `pending`, para que no viaje de nuevo con el próximo cambio del ítem.
 
 Después del `PUT` se compara cada campo pedido con la respuesta de Mercado Libre: si alguno quedó distinto (Mercado Libre contesta `200` sin activar, por ejemplo, una publicación con la foto en proceso), el job falla con `UnrecoverableError` y el motivo lleva `requested` y `meli`. Un campo que la respuesta no trae no cuenta como distinto. El precio también vale si coincide con `original_price`: en promoción Mercado Libre devuelve ahí el de lista y en `price` el de descuento. No se pudo verificar con una cuenta de prueba (no pueden tener promociones).
+
+**Logs por ventana, no por batch ni por ítem** (`meli-product-update-summary.ts`): un recálculo de premiums puede encolar cientos de miles de cambios, y un log por ítem serían cientos de miles de logs. Cada réplica junta los contadores en memoria y los escribe cada 60 s, y una vez más al apagarse. No se espera a que "termine el batch" porque, con la deduplicación, el cambio de un ítem puede aplicarlo el job de otro batch o el job pedido puede no llegar a existir: un batch no siempre suma todos sus ítems. Si el proceso muere sin cerrarse se pierde solo el resumen de la ventana en curso; los fallos ya quedaron logueados uno por uno.
 
 **El Redis tiene que tener la política de memoria `noeviction`.** Con otra política, Redis puede borrar jobs de la cola cuando se queda sin memoria. BullMQ lo advierte al arrancar con `IMPORTANT! Eviction policy is … It should be "noeviction"`.
 
