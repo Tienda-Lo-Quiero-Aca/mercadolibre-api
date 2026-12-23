@@ -4,7 +4,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { Worker } from 'bullmq';
+import { Job, UnrecoverableError, Worker } from 'bullmq';
 import { GetMeliProductDetailService } from 'src/app/services/products/get/GetMeliProductDetailService';
 import { createRedisConnection } from './redis-connection';
 import {
@@ -20,6 +20,19 @@ import {
   MELI_PRODUCT_UPDATE_SUMMARY_INTERVAL_MS,
   MeliProductUpdateSummary,
 } from './meli-product-update-summary';
+
+/**
+ * Si el job ya no se va a reintentar. Mismo criterio que BullMQ
+ * (Job.shouldRetryJob): un UnrecoverableError corta aunque queden intentos.
+ */
+const isFinalFailure = (
+  job: Job<UpdateMeliProductJobData, UpdateMeliProductJobResult> | undefined,
+  error: Error,
+): boolean =>
+  !job ||
+  error instanceof UnrecoverableError ||
+  error.name === 'UnrecoverableError' ||
+  job.attemptsMade >= (job.opts.attempts ?? 1);
 
 @Injectable()
 export class MeliProductUpdateWorkerService
@@ -84,7 +97,7 @@ export class MeliProductUpdateWorkerService
       // Los fallos sí, uno por uno: son pocos y son los que hay que mirar
       worker.on('failed', (job, error) => {
         // Las pausas por 429 no pasan por acá: no son fallos
-        const final = !job || job.attemptsMade >= (job.opts.attempts ?? 1);
+        const final = isFinalFailure(job, error);
         this.summary.recordFailed(appKey, job?.data.batchId, final);
         this.logger.error(`Failed to update Meli item ${job?.data.itemId}`, {
           itemId: job?.data.itemId,

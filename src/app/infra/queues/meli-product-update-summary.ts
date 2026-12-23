@@ -13,7 +13,7 @@ export interface MeliProductUpdateCounters {
   applied: number;
   /** No había nada para escribir: un job anterior del ítem ya lo había aplicado */
   alreadyApplied: number;
-  /** Fallaron sin intentos restantes */
+  /** Fallaron y no se reintentan: sin intentos restantes o error definitivo */
   failed: number;
   /** Fallaron y se van a reintentar */
   retrying: number;

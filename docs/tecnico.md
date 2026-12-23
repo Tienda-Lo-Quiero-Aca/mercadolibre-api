@@ -152,7 +152,7 @@ El worker marca como `UnrecoverableError` (no reintenta) los `4xx` definitivos, 
 | Intentos | 5, con espera exponencial desde 10 s |
 | Id del job | `<batchId>-<itemId>`; si el ítem ya tenía un job esperando, la respuesta devuelve el id de ese |
 | Retención | Completados: 7 días o 5.000. Fallidos: 14 días o 5.000. |
-| Logs | Sin log por ítem exitoso. Cada 60 s, `Meli product updates summary` con `totals` y `batches` (por `batchId`: `completed`, `applied`, `alreadyApplied`, `failed`, `retrying`; hasta 200 batches, el resto en `batchesOmitted`). Cada fallo sí deja su log, `Failed to update Meli item <id>`, con `final: true` cuando ya no quedan intentos. |
+| Logs | Sin log por ítem exitoso. Cada 60 s, `Meli product updates summary` con `totals` y `batches` (por `batchId`: `completed`, `applied`, `alreadyApplied`, `failed`, `retrying`; hasta 200 batches, el resto en `batchesOmitted`). Cada fallo sí deja su log, `Failed to update Meli item <id>`, con `final: true` cuando no se va a reintentar: no quedan intentos o el error es definitivo (`UnrecoverableError`). |
 
 **Gana el cambio más nuevo**, con dos piezas:
 
